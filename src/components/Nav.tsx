@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, MouseEvent, PointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   AnimatePresence,
@@ -21,27 +22,21 @@ import { openPalette, shortcutHint } from "../lib/palette";
 import { scrollToId } from "../lib/scrollTo";
 
 /*
-  Nav, redesigned
-  ---------------
-  Look
-  - When it shrinks to the compact pill it turns ink (dark) with an orange shadow, so it stands out
-    on both the cream pages and the dark Work panel. The colours fade between the two looks.
-  - The progress ring and brand flip are drawn in the current text colour, so they work on both.
-  - The thin scroll-track lines under the links are gone. Progress is shown by the brand ring and,
-    in the compact pill, by a row of dots.
+  Nav, v3
+  -------
+  What's new
+  - PHONES now get a real nav. The pill always shows the brand ring, the current section (rolling),
+    a step counter, a "next" button and a hamburger. The hamburger opens a thumb-friendly sheet with
+    every section, the local time + status, Search and Resume. Tap outside, press Esc, or pick a
+    section to close it. The page scroll is locked while it is open.
+  - Touch fixes: hover effects (lens, magnet, preview card, tilt, skew) only react to a real mouse,
+    tap targets are bigger, tap-highlight flashes are gone, and the bar respects the notch / status
+    bar (needs `viewport-fit=cover` in index.html, see the notes).
+  - Desktop: the pill now tilts in 3D toward your cursor, the compact pill fills with orange as you
+    read down the page, and the step counter rolls like an odometer.
 
-  Behaviour (the compact pill is smarter)
-  - A little orange star spins beside the section name, and a light sweeps across the pill each time
-    the section changes.
-  - A row of dots shows where you are: visited sections are bright, the current one stretches into an
-    orange pill, the rest are dim. Click any dot to jump to that section.
-  - A small orange "next" button jumps to the next section, and on the last section it turns into an
-    up arrow that takes you back to the top.
-  - Moving the mouse to the very top edge of the screen brings the full bar back for a moment, even
-    when you are not over the pill.
-  - Scrolling up still brings the full bar back, and it now stays a little longer.
-  Everything else works as before: scroll-spy, the sliding lens, letter roll, magnetic links, clock,
-  command palette button, Resume, preview card, and sliding away during page transitions.
+  Everything from before still works: scroll-spy, sliding lens, letter roll, magnetic links, clock,
+  command palette button, Resume, preview card, edge-peek, and sliding away during page transitions.
 */
 
 /* ---------- Content you can edit ---------- */
@@ -81,6 +76,7 @@ const SECTION_LINK: Record<string, string> = {
 
 const spring = { type: "spring", stiffness: 420, damping: 34 } as const;
 const MAX_SKEW = 3; // degrees the pill leans while you scroll fast
+const MAX_TILT = { x: 9, y: 7 }; // degrees the pill tilts toward the cursor (mouse only)
 const MAGNET = { x: 0.18, y: 0.3 }; // how far link labels lean toward the cursor
 const LOCK_MS = 1500; // after a click, the lens stays on the target while the page scrolls there
 const PEEK_MS = 2600; // how long the full bar stays after you scroll up
@@ -114,6 +110,48 @@ const clockFormat = new Intl.DateTimeFormat("en-GB", {
 // The current time in ms. Only ever called from event handlers, never while rendering.
 const stamp = () => Date.now();
 
+const pad = (n: number) => String(n).padStart(2, "0");
+
+// Freeze / unfreeze page scrolling (used while the phone menu is open).
+const lockScroll = () => {
+  getLenis()?.stop();
+  document.documentElement.style.overflow = "hidden";
+};
+const unlockScroll = () => {
+  document.documentElement.style.overflow = "";
+  getLenis()?.start();
+};
+
+/* ---------- Small hooks ---------- */
+
+// Subscribes to a CSS media query.
+function useMedia(query: string) {
+  return useSyncExternalStore(
+    (cb) => {
+      const m = window.matchMedia(query);
+      m.addEventListener("change", cb);
+      return () => m.removeEventListener("change", cb);
+    },
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
+}
+
+// Local time in the chosen timezone, ticking every second.
+function useClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const parts = clockFormat.formatToParts(now);
+  return {
+    hh: parts.find((p) => p.type === "hour")?.value ?? "--",
+    mm: parts.find((p) => p.type === "minute")?.value ?? "--",
+    tick: now.getSeconds() % 2 === 0,
+  };
+}
+
 /* ---------- Small pieces ---------- */
 
 // Letters roll up one by one to reveal a second copy underneath.
@@ -141,24 +179,14 @@ function Roll({ text, on, reduce }: { text: string; on: boolean; reduce: boolean
 
 // Local time plus availability. Hover swaps the time for the status.
 function Clock({ reduce }: { reduce: boolean }) {
-  const [now, setNow] = useState(() => new Date());
+  const { hh, mm, tick } = useClock();
   const [hover, setHover] = useState(false);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const parts = clockFormat.formatToParts(now);
-  const hh = parts.find((p) => p.type === "hour")?.value ?? "--";
-  const mm = parts.find((p) => p.type === "minute")?.value ?? "--";
-  const tick = now.getSeconds() % 2 === 0;
   const flip = hover && !reduce;
 
   return (
     <span
       className="hidden items-center gap-2 whitespace-nowrap px-2 font-mono text-[10px] uppercase tracking-widest lg:inline-flex"
-      onPointerEnter={() => setHover(true)}
+      onPointerEnter={(e) => e.pointerType === "mouse" && setHover(true)}
       onPointerLeave={() => setHover(false)}
     >
       <span className="sr-only">
@@ -187,6 +215,28 @@ function Clock({ reduce }: { reduce: boolean }) {
           {STATUS}
         </motion.span>
       </span>
+    </span>
+  );
+}
+
+// A number that rolls like an odometer when it changes.
+function Odo({ value, dir }: { value: string; dir: number }) {
+  return (
+    <span className="relative block h-4 overflow-hidden tabular-nums leading-4">
+      <AnimatePresence mode="popLayout" initial={false} custom={dir}>
+        <motion.span
+          key={value}
+          custom={dir}
+          variants={roll}
+          initial="enter"
+          animate="center"
+          exit="exit"
+          className="block"
+          transition={spring}
+        >
+          {value}
+        </motion.span>
+      </AnimatePresence>
     </span>
   );
 }
@@ -242,7 +292,8 @@ function NavItem({
         settle();
         onGo(e, l.id);
       }}
-      onPointerEnter={() => setHoverId(l.id)}
+      // Touch has no hover, so a finger never puts the link in the "hovered" look.
+      onPointerEnter={(e) => e.pointerType !== "touch" && setHoverId(l.id)}
       onPointerMove={lean}
       onPointerLeave={() => {
         setHoverId(null);
@@ -259,7 +310,7 @@ function NavItem({
       animate={ready ? { y: 0, opacity: 1 } : { y: 12, opacity: 0 }}
       transition={{ ...spring, delay: (fresh ? 0.75 : 1.2) + index * 0.07 }}
       whileTap={reduce ? undefined : { scale: 0.94 }}
-      className={`relative isolate whitespace-nowrap rounded-full px-3 py-1.5 font-mono text-xs uppercase tracking-widest transition-colors duration-200 ${l.extra} ${
+      className={`relative isolate touch-manipulation whitespace-nowrap rounded-full px-3 py-1.5 font-mono text-xs uppercase tracking-widest transition-colors duration-200 ${l.extra} ${
         on ? (lensIsHover ? "text-paper" : "text-ink") : ""
       }`}
     >
@@ -279,6 +330,102 @@ function NavItem({
   );
 }
 
+type SheetProps = {
+  stepIndex: number;
+  reduce: boolean;
+  saved: boolean;
+  onPick: (e: MouseEvent<HTMLButtonElement>, id: string) => void;
+  onSearch: () => void;
+  onResume: () => void;
+};
+
+// The phone menu: every section as a big tap target, plus time, Search and Resume.
+function MenuSheet({ stepIndex, reduce, saved, onPick, onSearch, onResume }: SheetProps) {
+  const { hh, mm, tick } = useClock();
+
+  return (
+    <motion.div
+      id="mobile-menu"
+      role="dialog"
+      aria-label="Menu"
+      initial={{ opacity: 0, y: -16, scale: 0.96 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -10, scale: 0.97 }}
+      transition={reduce ? { duration: 0 } : spring}
+      style={{ transformOrigin: "top center" }}
+      className="pointer-events-auto absolute inset-x-3 top-full mt-3 max-h-[calc(100dvh-7.5rem)] overflow-y-auto overscroll-contain rounded-3xl border-2 border-ink bg-paper p-2 text-ink shadow-[4px_4px_0_0_var(--color-signal)] sm:hidden"
+    >
+      <div className="flex items-center justify-between px-3 pb-2 pt-2 font-mono text-[10px] uppercase tracking-widest">
+        <span className="tabular-nums opacity-70">
+          {CITY} {hh}
+          <span style={{ opacity: tick ? 1 : 0.25, transition: "opacity 0.2s" }}>:</span>
+          {mm}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span aria-hidden="true" className="relative flex h-2 w-2">
+            <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-60 motion-safe:animate-ping" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+          </span>
+          {STATUS}
+        </span>
+      </div>
+
+      <ul className="flex flex-col gap-1">
+        {SPY.map((id, i) => {
+          const cur = i === stepIndex;
+          return (
+            <li key={id}>
+              <motion.button
+                type="button"
+                onClick={(e) => onPick(e, id)}
+                aria-current={cur ? "location" : undefined}
+                initial={reduce ? false : { opacity: 0, x: -14 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ ...spring, delay: reduce ? 0 : 0.05 + i * 0.045 }}
+                whileTap={reduce ? undefined : { scale: 0.97 }}
+                className={`flex w-full touch-manipulation items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors ${
+                  cur ? "bg-signal text-ink" : "active:bg-ink/10"
+                }`}
+              >
+                <span className="w-5 font-mono text-[10px] tracking-widest opacity-60">{pad(i + 1)}</span>
+                <span className="flex-1 text-2xl font-bold leading-none tracking-tight">{NAMES[id]}</span>
+                <ArrowRight className="h-5 w-5 opacity-60" aria-hidden="true" />
+              </motion.button>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="mt-2 grid grid-cols-2 gap-2 border-t-2 border-ink px-1 pb-1 pt-3">
+        <button
+          type="button"
+          onClick={onSearch}
+          className={`btn btn-ghost touch-manipulation justify-center ${SITE.resumeUrl ? "" : "col-span-2"}`}
+        >
+          Search
+        </button>
+        {SITE.resumeUrl && (
+          <a
+            href={SITE.resumeUrl}
+            download
+            onClick={onResume}
+            className="btn btn-primary touch-manipulation justify-center"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {saved ? "Saved" : "Resume"}
+              {saved ? (
+                <Check className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <ArrowDown className="h-4 w-4" aria-hidden="true" />
+              )}
+            </span>
+          </a>
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
 /* ---------- Nav ---------- */
 
 export default function Nav() {
@@ -287,6 +434,8 @@ export default function Nav() {
   const reduce = !!useReducedMotion();
   const ready = useIntroReady();
   const [fresh] = useState(introFresh);
+  // Phones get the compact pill + hamburger sheet. Matches Tailwind's `sm` breakpoint.
+  const mobile = useMedia("(max-width: 639px)");
 
   const { scrollY, scrollYProgress } = useScroll();
   const progress = useSpring(scrollYProgress, { stiffness: 120, damping: 30, mass: 0.4 });
@@ -295,10 +444,17 @@ export default function Nav() {
   const orbit = useTransform(progress, (v) => v * 360 - 90);
   const orbitOpacity = useTransform(progress, [0, 0.015], [0, 1]);
 
-  // The whole pill leans a little in the direction you scroll.
+  // The whole pill leans a little in the direction you scroll (not on phones: momentum scrolling
+  // makes it twitch).
   const velocity = useVelocity(scrollY);
   const skewRaw = useTransform(velocity, [-2500, 0, 2500], [MAX_SKEW, 0, -MAX_SKEW]);
   const skew = useSpring(skewRaw, { stiffness: 200, damping: 22 });
+
+  // The pill tilts in 3D toward the mouse.
+  const tiltXRaw = useMotionValue(0);
+  const tiltYRaw = useMotionValue(0);
+  const tiltX = useSpring(tiltXRaw, { stiffness: 200, damping: 20 });
+  const tiltY = useSpring(tiltYRaw, { stiffness: 200, damping: 20 });
 
   const jelly = useAnimationControls();
 
@@ -319,11 +475,15 @@ export default function Nav() {
   const [glint, setGlint] = useState(0);
   // True while a page transition is running: the whole nav slides out of sight.
   const [away, setAway] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const peekTimer = useRef<number | undefined>(undefined);
   const savedTimer = useRef<number | undefined>(undefined);
   const scrolledRef = useRef(false);
   // After a click the lens goes straight to the target and ignores the sections the page scrolls past.
   const lock = useRef<{ id: string | null; until: number } | null>(null);
+
+  // The phone menu only exists on phones, and never during a page transition.
+  const menuShown = menuOpen && mobile && !away;
 
   // Scrolled far enough to collapse; scrolling up briefly brings the full pill back.
   useEffect(() => {
@@ -429,7 +589,25 @@ export default function Nav() {
     return () => window.removeEventListener("page-transition", onTransition);
   }, []);
 
+  // While the phone menu is open: freeze the page behind it and let Esc close it.
+  useEffect(() => {
+    if (!menuShown) return;
+    lockScroll();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      unlockScroll();
+    };
+  }, [menuShown]);
+
   const collapsed = !reduce && scrolled && !hot && !focused && !peek;
+  // Phones always use the compact pill; desktop collapses it on scroll.
+  const compact = mobile || collapsed;
+  // The dark "ink" look: collapsed on desktop, scrolled (and menu closed) on phones.
+  const ink = mobile ? scrolled && !menuShown : collapsed;
   const spyLink = active ? (SECTION_LINK[active] ?? null) : null;
   const lensId = hoverId ?? spyLink;
   const lensIsHover = hoverId !== null;
@@ -480,9 +658,9 @@ export default function Nav() {
     setCardState({ index: hoveredIndex, dir: hoveredIndex >= cardState.index ? 1 : -1 });
   }
   const dir = cardState.dir;
-  const showCard = !!hovered && !collapsed && (hot || focused);
+  const showCard = !!hovered && !compact && (hot || focused);
 
-  // Cursor spotlight inside the pill.
+  // Cursor spotlight inside the pill, plus the 3D tilt toward the mouse.
   const sx = useMotionValue(0);
   const sy = useMotionValue(0);
   const spot = useMotionTemplate`radial-gradient(110px circle at ${sx}px ${sy}px, rgba(255,90,31,0.2), transparent 70%)`;
@@ -490,6 +668,13 @@ export default function Nav() {
     const r = e.currentTarget.getBoundingClientRect();
     sx.set(e.clientX - r.left);
     sy.set(e.clientY - r.top);
+    if (reduce || e.pointerType !== "mouse") return;
+    tiltYRaw.set(((e.clientX - r.left) / r.width - 0.5) * 2 * MAX_TILT.y);
+    tiltXRaw.set(-((e.clientY - r.top) / r.height - 0.5) * 2 * MAX_TILT.x);
+  };
+  const levelOut = () => {
+    tiltXRaw.set(0);
+    tiltYRaw.set(0);
   };
 
   // A ring spreads out from wherever you press the pill.
@@ -521,9 +706,18 @@ export default function Nav() {
     peekTimer.current = window.setTimeout(() => setPeek(false), 3000);
   };
 
+  // Closes the phone menu and gives the page its scroll back straight away, so a scroll that
+  // starts in the same click is not swallowed by the lock.
+  const closeMenu = () => {
+    if (!menuShown) return;
+    setMenuOpen(false);
+    unlockScroll();
+  };
+
   // A mouse or touch click sends you on your way: the pill lets go of hover and focus so it can
   // collapse and follow the scroll. Keyboard activation (detail 0) keeps focus where it is.
   const release = (e: MouseEvent<HTMLElement>) => {
+    closeMenu();
     if (e.detail === 0) return;
     e.currentTarget.blur();
     setHoverId(null);
@@ -554,6 +748,7 @@ export default function Nav() {
   };
 
   const toTop = (e: MouseEvent<HTMLAnchorElement>) => {
+    closeMenu();
     if (pathname !== "/") return;
     e.preventDefault();
     release(e);
@@ -575,7 +770,7 @@ export default function Nav() {
     }
   };
 
-  // A dot in the compact pill: jump straight to that section.
+  // A dot in the compact pill, or a row in the phone menu: jump straight to that section.
   const toDot = (e: MouseEvent<HTMLButtonElement>, id: string) => {
     release(e);
     go(id);
@@ -589,11 +784,16 @@ export default function Nav() {
     savedTimer.current = window.setTimeout(() => setSaved(false), 1800);
   };
 
+  const onSearch = () => {
+    closeMenu();
+    openPalette();
+  };
+
   return (
     <motion.div
-      className="pointer-events-none fixed inset-x-0 top-12 sm:top-4 z-50 flex justify-center px-3"
+      className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-50 flex justify-center px-3 [-webkit-tap-highlight-color:transparent] sm:top-4"
       initial={false}
-      animate={{ y: away ? -96 : 0, opacity: away ? 0 : 1 }}
+      animate={{ y: away ? -120 : 0, opacity: away ? 0 : 1 }}
       transition={
         reduce
           ? { duration: 0 }
@@ -603,11 +803,20 @@ export default function Nav() {
       }
       inert={away}
     >
-      <motion.div className="relative" style={{ skewX: reduce ? 0 : skew }} animate={jelly}>
+      <motion.div
+        className="relative max-w-full"
+        style={{
+          skewX: reduce || mobile ? 0 : skew,
+          rotateX: reduce || mobile ? 0 : tiltX,
+          rotateY: reduce || mobile ? 0 : tiltY,
+          transformPerspective: 900,
+        }}
+        animate={jelly}
+      >
         <motion.nav
           aria-label="Main"
-          className={`pointer-events-auto relative flex items-center gap-1 rounded-full border-2 border-ink py-1.5 pl-1.5 pr-2 transition-[background-color,color,box-shadow] duration-300 sm:gap-2 ${
-            collapsed
+          className={`pointer-events-auto relative isolate flex max-w-full items-center gap-1 rounded-full border-2 border-ink py-1.5 pl-1.5 pr-2 transition-[background-color,color,box-shadow] duration-300 sm:gap-2 ${
+            ink
               ? "bg-ink text-paper shadow-[3px_3px_0_0_var(--color-signal)]"
               : "bg-paper text-ink shadow-[3px_3px_0_0_var(--color-ink)]"
           }`}
@@ -626,6 +835,7 @@ export default function Nav() {
             setHot(false);
             setHoverId(null);
             offMag();
+            levelOut();
           }}
           onPointerMove={onMove}
           onPointerDown={onDown}
@@ -636,6 +846,20 @@ export default function Nav() {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
           }}
         >
+          {/* Reading progress: the pill slowly fills with orange as you move down the page.
+              Sits behind the content (-z-10 inside the isolated nav). */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-full"
+          >
+            <motion.span
+              className="absolute inset-0 bg-signal/25"
+              style={{ scaleX: progress, transformOrigin: "0% 50%" }}
+              animate={{ opacity: ink ? 1 : 0 }}
+              transition={{ duration: 0.3 }}
+            />
+          </span>
+
           {/* Cursor spotlight, the entrance glint and the press ripple */}
           <motion.span
             aria-hidden="true"
@@ -658,7 +882,7 @@ export default function Nav() {
               animate={ready && !reduce ? { x: "450%" } : undefined}
               transition={{ duration: 1.1, delay: fresh ? 1.1 : 1.6, ease: "easeInOut" }}
             />
-            {glint > 0 && collapsed && !reduce && (
+            {glint > 0 && compact && !reduce && (
               <motion.span
                 key={glint}
                 className="absolute -inset-y-2 left-0 w-1/4 -skew-x-12"
@@ -688,8 +912,8 @@ export default function Nav() {
             to="/"
             onClick={toTop}
             aria-label={`${SITE.name}, back to top`}
-            className="relative block h-9 w-9 shrink-0"
-            onPointerEnter={() => setBrandHover(true)}
+            className="relative block h-9 w-9 shrink-0 touch-manipulation"
+            onPointerEnter={(e) => e.pointerType !== "touch" && setBrandHover(true)}
             onPointerLeave={() => setBrandHover(false)}
             onFocus={(e) => {
               if (e.currentTarget.matches(":focus-visible")) setBrandHover(true);
@@ -742,20 +966,23 @@ export default function Nav() {
             </span>
           </Link>
 
-          {/* Compact mode: the current section (rolling as you scroll), a step counter, and a next button */}
+          {/* Compact mode: the current section (rolling), a step counter, dots and a next button.
+              Always shown on phones; on desktop it replaces the links once you scroll. */}
           <motion.div
-            className="overflow-hidden"
+            className="min-w-0 overflow-hidden"
             initial={false}
-            animate={{ width: collapsed ? "auto" : 0, opacity: collapsed ? 1 : 0 }}
+            animate={{ width: compact ? "auto" : 0, opacity: compact ? 1 : 0 }}
             transition={reduce ? { duration: 0 } : spring}
-            inert={!collapsed}
+            inert={!compact}
           >
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={expand}
-                aria-label={`Current section: ${label}. Show navigation`}
-                className="flex items-center gap-2 whitespace-nowrap px-2 py-1.5 font-mono text-xs uppercase tracking-widest"
+                onClick={mobile ? () => setMenuOpen((o) => !o) : expand}
+                aria-label={
+                  mobile ? `Current section: ${label}. Open menu` : `Current section: ${label}. Show navigation`
+                }
+                className="flex touch-manipulation items-center gap-2 whitespace-nowrap px-2 py-1.5 font-mono text-xs uppercase tracking-widest"
               >
                 <motion.span
                   aria-hidden="true"
@@ -782,6 +1009,16 @@ export default function Nav() {
                   </AnimatePresence>
                 </span>
               </button>
+
+              {/* Step counter, rolls like an odometer: 03/06 */}
+              <span
+                aria-hidden="true"
+                className="hidden items-center font-mono text-[10px] tracking-widest opacity-70 min-[400px]:inline-flex"
+              >
+                <Odo value={pad(step)} dir={stepDir} />
+                <span>/{pad(SPY.length)}</span>
+              </span>
+
               <span role="group" aria-label="Sections" className="hidden items-center sm:flex">
                 {SPY.map((id, i) => {
                   const current = i === stepIndex;
@@ -793,7 +1030,7 @@ export default function Nav() {
                       onClick={(e) => toDot(e, id)}
                       aria-label={`Go to ${NAMES[id]}`}
                       aria-current={current ? "location" : undefined}
-                      className="grid h-5 place-items-center px-[3px]"
+                      className="grid h-6 touch-manipulation place-items-center px-[3px]"
                     >
                       <motion.span
                         className={`block h-1.5 rounded-full ${
@@ -810,7 +1047,7 @@ export default function Nav() {
                 type="button"
                 onClick={toNext}
                 aria-label={nextId ? `Next section: ${nextName}` : "Back to top"}
-                className="group grid h-7 w-7 shrink-0 place-items-center rounded-full bg-signal text-ink"
+                className="group grid h-9 w-9 shrink-0 touch-manipulation place-items-center rounded-full bg-signal text-ink sm:h-7 sm:w-7"
                 whileHover={reduce ? undefined : { scale: 1.12 }}
                 whileTap={reduce ? undefined : { scale: 0.88 }}
                 transition={spring}
@@ -830,13 +1067,13 @@ export default function Nav() {
             </div>
           </motion.div>
 
-          {/* Full mode: links with the sliding lens, clock, palette button and Resume */}
+          {/* Full mode: links with the sliding lens, clock, palette button and Resume (tablet + desktop) */}
           <motion.div
             className="-m-2 flex items-center gap-1 overflow-hidden p-2 sm:gap-2"
             initial={false}
-            animate={{ width: collapsed ? 0 : "auto", opacity: collapsed ? 0 : 1 }}
+            animate={{ width: compact ? 0 : "auto", opacity: compact ? 0 : 1 }}
             transition={reduce ? { duration: 0 } : spring}
-            inert={collapsed}
+            inert={compact}
           >
             {LINKS.map((l, i) => (
               <NavItem
@@ -914,6 +1151,33 @@ export default function Nav() {
               </motion.span>
             )}
           </motion.div>
+
+          {/* Phone menu button: two bars that morph into an X */}
+          <button
+            type="button"
+            onClick={() => setMenuOpen((o) => !o)}
+            aria-label={menuShown ? "Close menu" : "Open menu"}
+            aria-expanded={menuShown}
+            aria-controls="mobile-menu"
+            className={`relative grid h-9 w-9 shrink-0 touch-manipulation place-items-center rounded-full transition-colors duration-200 sm:hidden ${
+              menuShown ? "bg-signal text-ink" : ""
+            }`}
+          >
+            <span className="relative block h-3 w-5" aria-hidden="true">
+              <motion.span
+                className="absolute left-0 block h-0.5 w-5 rounded-full bg-current"
+                initial={false}
+                animate={{ top: menuShown ? 5 : 0, rotate: menuShown ? 45 : 0 }}
+                transition={reduce ? { duration: 0 } : spring}
+              />
+              <motion.span
+                className="absolute left-0 block h-0.5 w-5 rounded-full bg-current"
+                initial={false}
+                animate={{ top: menuShown ? 5 : 10, rotate: menuShown ? -45 : 0 }}
+                transition={reduce ? { duration: 0 } : spring}
+              />
+            </span>
+          </button>
         </motion.nav>
 
         {/* Preview card: appears under the pill while a link is hovered or focused by keyboard */}
@@ -958,6 +1222,43 @@ export default function Nav() {
           )}
         </AnimatePresence>
       </motion.div>
+
+      {/* Phone menu sheet, hangs under the pill */}
+      <AnimatePresence>
+        {menuShown && (
+          <MenuSheet
+            key="sheet"
+            stepIndex={stepIndex}
+            reduce={reduce}
+            saved={saved}
+            onPick={toDot}
+            onSearch={onSearch}
+            onResume={onResume}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Tap-outside scrim. Rendered in a portal so `position: fixed` isn't affected by the
+          nav's own transforms. */}
+      {createPortal(
+        <AnimatePresence>
+          {menuShown && (
+            <motion.button
+              key="scrim"
+              type="button"
+              tabIndex={-1}
+              aria-label="Close menu"
+              onClick={() => setMenuOpen(false)}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 z-40 bg-ink/50 backdrop-blur-sm sm:hidden"
+            />
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </motion.div>
   );
 }
