@@ -1,4 +1,6 @@
 .flex-carousel {
+  touch-action: pan-y;
+overscroll-behavior-x: none;
   position: relative;
   width: 100%;
   height: 100%;
