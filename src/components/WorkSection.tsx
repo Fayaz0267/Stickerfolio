@@ -189,7 +189,7 @@ export default function WorkSection() {
     <motion.section
       ref={sectionRef}
       id="work"
-      className="relative"
+      className="relative bg-red-600"
       style={{ height: `calc(100lvh + ${(total - 1) * SCREENS_PER_STEP * 100}lvh)` }}
     >
       <motion.div
