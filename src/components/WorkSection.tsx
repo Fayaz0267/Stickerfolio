@@ -34,6 +34,9 @@ const Lightfall = lazy(() => import("./Lightfall"));
     A project with no case study opens its live demo, or its GitHub, in a new tab instead.
   - Browsers without WebGL2 get a normal, unpinned row of covers that link the same way.
   - The old list + laptop version is saved as WorkSectionList.tsx.bak.
+  - Heights use lvh (the tallest the screen gets), so the panel never resizes while the phone's
+    browser toolbar shows or hides. A resize would rebuild the carousel's canvas and make the
+    scroll catch.
 */
 
 // How much page scroll it takes to move from one project to the next, in screen heights.
@@ -187,10 +190,10 @@ export default function WorkSection() {
       ref={sectionRef}
       id="work"
       className="relative"
-      style={{ height: `calc(100svh + ${(total - 1) * SCREENS_PER_STEP * 100}svh)` }}
+      style={{ height: `calc(100lvh + ${(total - 1) * SCREENS_PER_STEP * 100}lvh)` }}
     >
       <motion.div
-        className="sticky top-0 h-svh"
+        className="sticky top-0 h-[100lvh]"
         style={
           reduce
             ? undefined
@@ -255,7 +258,7 @@ export default function WorkSection() {
             </Suspense>
           </div>
 
-          <p className="relative px-6 pb-4 pt-1 text-center font-mono text-[11px] uppercase tracking-widest opacity-60">
+          <p className="relative px-6 pb-16 pt-1 text-center font-mono text-[11px] uppercase tracking-widest opacity-60 md:pb-4">
             Keep scrolling to move through the projects. Click a card to open its case study.
           </p>
         </motion.div>
