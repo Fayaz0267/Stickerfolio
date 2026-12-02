@@ -1,0 +1,662 @@
+@import "tailwindcss";
+
+@import "@fontsource-variable/bricolage-grotesque";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/jetbrains-mono";
+
+@theme static {
+  --color-paper: #f4efe6;
+  --color-ink: #14110f;
+  --color-signal: #ff5a1f;
+  --color-cobalt: #2f4bff;
+
+  --font-display: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+html {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+/* ---------- Marquee ---------- */
+@keyframes marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-25%, 0, 0);
+  }
+}
+
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marquee var(--marquee-duration, 50s) linear infinite;
+  will-change: transform;
+}
+
+.marquee-track[data-reverse="true"] {
+  animation-direction: reverse;
+}
+
+.marquee:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+.chip {
+  rotate: var(--tilt, 0deg);
+  transition:
+    rotate 0.45s cubic-bezier(0.34, 1.56, 0.64, 1),
+    scale 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.chip:hover {
+  rotate: 0deg;
+  scale: 1.1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track {
+    animation: none;
+    width: auto;
+    flex-wrap: wrap;
+    will-change: auto;
+  }
+  .marquee-track > ul {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+  }
+  .marquee-dup {
+    display: none;
+  }
+}
+/* ---------- Desk scene: mug steam ---------- */
+@keyframes steam {
+  0% {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(-14px);
+    opacity: 0;
+  }
+}
+
+.steam {
+  animation: steam 2.6s ease-in-out infinite;
+}
+.steam-2 {
+  animation-delay: 0.8s;
+}
+.steam-3 {
+  animation-delay: 1.6s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .steam {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+/* ---------- Accessibility and polish ---------- */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-cobalt);
+    outline-offset: 3px;
+  }
+
+  ::selection {
+    background: var(--color-signal);
+    color: var(--color-ink);
+  }
+}
+/* ---------- Custom cursor ---------- */
+/* Applied only while <Cursor /> is mounted (it adds the has-cursor class). */
+html.has-cursor,
+html.has-cursor * {
+  cursor: none;
+}
+
+html.has-cursor input,
+html.has-cursor textarea,
+html.has-cursor select {
+  cursor: auto;
+}
+/* ---------- Hero: idle float ---------- */
+@keyframes hero-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+.hero-float {
+  animation: hero-float var(--float-duration, 6s) ease-in-out infinite;
+  animation-delay: var(--float-delay, 0s);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-float {
+    animation: none;
+  }
+}
+/* ---------- Hero: spinning seal ---------- */
+@keyframes hero-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.hero-spin {
+  animation: hero-spin 22s linear infinite;
+  transform-origin: 50% 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-spin {
+    animation: none;
+  }
+}
+/* ---------- Cross-device safety ---------- */
+/* Slide-in animations must never create sideways scrolling. */
+html {
+  overflow-x: hidden;
+}
+@supports (overflow: clip) {
+  html {
+    overflow-x: clip;
+  }
+}
+/* Areas that opt out of the custom cursor (e.g. the game). */
+html.has-cursor [data-cursor="hide"],
+html.has-cursor [data-cursor="hide"] * {
+  cursor: auto;
+}
+html.has-cursor [data-cursor="hide"] button {
+  cursor: pointer;
+}
+/* ---------- Buttons ---------- */
+@layer components {
+  .btn {
+    --btn-bg: var(--color-paper);
+    --btn-fg: var(--color-ink);
+    --btn-border: var(--color-ink);
+    --btn-shadow: var(--color-ink);
+    --btn-fill: var(--color-ink);
+    --btn-fill-fg: var(--color-paper);
+    --btn-rest: 3px 3px 0 0;
+
+    position: relative;
+    isolation: isolate;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    overflow: hidden;
+    border: 2px solid var(--btn-border);
+    border-radius: 9999px;
+    padding: 0.65rem 1.2rem;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.75rem;
+    line-height: 1;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--btn-fg);
+    background-color: var(--btn-bg);
+    box-shadow: var(--btn-rest) var(--btn-shadow);
+    transition:
+      transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow 0.35s cubic-bezier(0.34, 1.56, 0.64, 1),
+      color 0.25s ease;
+  }
+
+  /* The fill that sweeps up from the bottom */
+  .btn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-color: var(--btn-fill);
+    transform: translateY(102%);
+    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Variants */
+  .btn-primary {
+    --btn-bg: var(--color-signal);
+  }
+  .btn-ghost {
+    --btn-bg: transparent;
+    --btn-rest: 0 0 0 0;
+    --btn-fg: var(--on, var(--color-ink));
+    --btn-border: var(--on, var(--color-ink));
+    --btn-shadow: var(--on, var(--color-ink));
+    --btn-fill: var(--on, var(--color-ink));
+    --btn-fill-fg: var(--surface, var(--color-paper));
+  }
+  /* For buttons on dark surfaces such as the TV screen */
+  .btn-on-dark {
+    --btn-border: var(--color-paper);
+    --btn-shadow: var(--color-paper);
+  }
+  .btn-on-dark.btn-primary {
+    --btn-fill: var(--color-paper);
+    --btn-fill-fg: var(--color-ink);
+  }
+  .btn-on-dark.btn-ghost {
+    --btn-fg: var(--color-paper);
+    --btn-fill: var(--color-paper);
+    --btn-fill-fg: var(--color-ink);
+  }
+
+  /* Sizes */
+  .btn-sm {
+    padding: 0.4rem 0.85rem;
+  }
+  .btn-lg {
+    padding: 0.8rem 1.5rem;
+  }
+  .btn-icon {
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+  }
+
+  .btn:disabled {
+    opacity: 0.55;
+  }
+
+  /* Arrows inside buttons */
+  .btn > :where(span[aria-hidden="true"]) {
+    display: inline-block;
+    transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  /* Text roll: <Roll>Label</Roll> */
+  .roll {
+    position: relative;
+    display: inline-block;
+    overflow: hidden;
+    vertical-align: bottom;
+  }
+  .roll-a,
+  .roll-b {
+    display: block;
+    transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .roll-b {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    transform: translateY(105%);
+  }
+
+  /* Hover and keyboard focus, only on devices that can hover */
+  @media (hover: hover) {
+    .btn:not(:disabled):hover,
+    .btn:not(:disabled):focus-visible {
+      transform: translate(-2px, -2px);
+      box-shadow: 5px 5px 0 0 var(--btn-shadow);
+      color: var(--btn-fill-fg);
+    }
+    .btn:not(:disabled):hover::before,
+    .btn:not(:disabled):focus-visible::before {
+      transform: translateY(0);
+    }
+    .btn:not(:disabled):hover > :where(span[aria-hidden="true"]),
+    .btn:not(:disabled):focus-visible > :where(span[aria-hidden="true"]) {
+      transform: translateX(3px);
+    }
+    .btn:not(:disabled):hover > .g-ne,
+    .btn:not(:disabled):focus-visible > .g-ne {
+      transform: translate(3px, -3px);
+    }
+    .btn:not(:disabled):hover > .g-d,
+    .btn:not(:disabled):focus-visible > .g-d {
+      transform: translateY(3px);
+    }
+    .btn:not(:disabled):hover .roll-a,
+    .btn:not(:disabled):focus-visible .roll-a {
+      transform: translateY(-105%);
+    }
+    .btn:not(:disabled):hover .roll-b,
+    .btn:not(:disabled):focus-visible .roll-b {
+      transform: translateY(0);
+    }
+  }
+
+  /* Press: sink into the page */
+  .btn:not(:disabled):active {
+    transform: translate(2px, 2px);
+    box-shadow: 0 0 0 0 var(--btn-shadow);
+    transition-duration: 0.08s;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .btn,
+    .btn::before,
+    .btn > span,
+    .btn .roll-a,
+    .btn .roll-b {
+      transition: none;
+    }
+    .btn:not(:disabled):hover,
+    .btn:not(:disabled):focus-visible,
+    .btn:not(:disabled):active {
+      transform: none;
+    }
+    .btn:not(:disabled):hover > :where(span[aria-hidden="true"]),
+    .btn:not(:disabled):hover > .g-ne,
+    .btn:not(:disabled):hover > .g-d,
+    .btn:not(:disabled):focus-visible > :where(span[aria-hidden="true"]),
+    .btn:not(:disabled):focus-visible > .g-ne,
+    .btn:not(:disabled):focus-visible > .g-d {
+      transform: none;
+    }
+    .btn .roll-b {
+      display: none;
+    }
+    .btn:not(:disabled):hover .roll-a,
+    .btn:not(:disabled):focus-visible .roll-a {
+      transform: none;
+    }
+  }
+}
+/* ---------- Expertise: looping panels ---------- */
+/* Paused until the card is on screen. Finished state is the default look, so reduced motion
+   (which turns animation off) still shows a complete picture. */
+.xp[data-live="false"],
+.xp[data-live="false"] * {
+  animation-play-state: paused !important;
+}
+
+/* --- Interfaces: an app builds itself (7s loop) --- */
+@keyframes xpGrow {
+  0% { transform: scaleX(0); opacity: 0; }
+  7% { transform: scaleX(1); opacity: 1; }
+  88% { transform: scaleX(1); opacity: 1; }
+  95%, 100% { transform: scaleX(1); opacity: 0; }
+}
+@keyframes xpPop {
+  0% { transform: scale(0.5); opacity: 0; }
+  6% { transform: scale(1.08); opacity: 1; }
+  9% { transform: scale(1); opacity: 1; }
+  88% { transform: scale(1); opacity: 1; }
+  95%, 100% { transform: scale(1); opacity: 0; }
+}
+@keyframes xpBtn {
+  0% { transform: scale(0.5); opacity: 0; background-color: var(--color-paper); }
+  8% { transform: scale(1.08); opacity: 1; }
+  11% { transform: scale(1); opacity: 1; background-color: var(--color-paper); }
+  61% { transform: scale(1); background-color: var(--color-paper); }
+  64% { transform: scale(0.88); background-color: var(--color-signal); }
+  68% { transform: scale(1); background-color: var(--color-signal); }
+  88% { transform: scale(1); opacity: 1; background-color: var(--color-signal); }
+  95%, 100% { transform: scale(1); opacity: 0; background-color: var(--color-signal); }
+}
+@keyframes xpCursor {
+  0%, 40% { transform: translate(-70%, 40%); opacity: 0; }
+  45% { opacity: 1; }
+  60% { transform: translate(0, 0); opacity: 1; }
+  88% { transform: translate(0, 0); opacity: 1; }
+  95%, 100% { transform: translate(0, 0); opacity: 0; }
+}
+@keyframes xpClick {
+  0%, 60% { transform: scale(1); }
+  63% { transform: scale(0.8); }
+  67%, 100% { transform: scale(1); }
+}
+@keyframes xpToast {
+  0%, 65% { transform: translateY(8px) scale(0.8); opacity: 0; }
+  70% { transform: translateY(0) scale(1.06); opacity: 1; }
+  73% { transform: translateY(0) scale(1); opacity: 1; }
+  88% { opacity: 1; }
+  95%, 100% { transform: translateY(0) scale(1); opacity: 0; }
+}
+.xp-grow {
+  transform-origin: left center;
+  animation: xpGrow 7s ease-out infinite both;
+  animation-delay: var(--d, 0s);
+}
+.xp-pop {
+  animation: xpPop 7s ease-out infinite both;
+  animation-delay: var(--d, 0s);
+}
+.xp-btn { animation: xpBtn 7s ease-out infinite both; }
+.xp-cursor { animation: xpCursor 7s ease-in-out infinite both; }
+.xp-click { transform-origin: 0 0; animation: xpClick 7s linear infinite both; }
+.xp-toast { animation: xpToast 7s ease-out infinite both; }
+
+/* --- Full-stack: a request travels and returns (6s loop) --- */
+.xp-pk {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 0;
+  opacity: 0;
+}
+.xp-pk::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  border: 2px solid var(--color-ink);
+}
+.xp-r::after { right: 0; background: var(--color-signal); }
+.xp-l::after { left: 0; background: var(--color-cobalt); }
+
+@keyframes xpReq1 {
+  0% { transform: translateX(-100%); opacity: 0; }
+  2% { transform: translateX(-100%); opacity: 1; }
+  16% { transform: translateX(0); opacity: 1; }
+  17%, 100% { transform: translateX(0); opacity: 0; }
+}
+@keyframes xpReq2 {
+  0%, 17% { transform: translateX(-100%); opacity: 0; }
+  18% { transform: translateX(-100%); opacity: 1; }
+  34% { transform: translateX(0); opacity: 1; }
+  35%, 100% { transform: translateX(0); opacity: 0; }
+}
+@keyframes xpRes2 {
+  0%, 44% { transform: translateX(100%); opacity: 0; }
+  45% { transform: translateX(100%); opacity: 1; }
+  60% { transform: translateX(0); opacity: 1; }
+  61%, 100% { transform: translateX(0); opacity: 0; }
+}
+@keyframes xpRes1 {
+  0%, 60% { transform: translateX(100%); opacity: 0; }
+  61% { transform: translateX(100%); opacity: 1; }
+  76% { transform: translateX(0); opacity: 1; }
+  77%, 100% { transform: translateX(0); opacity: 0; }
+}
+@keyframes xpPulseApi {
+  0%, 15% { transform: scale(1); }
+  19% { transform: scale(1.15); }
+  23%, 59% { transform: scale(1); }
+  63% { transform: scale(1.15); }
+  67%, 100% { transform: scale(1); }
+}
+@keyframes xpPulseDb {
+  0%, 33% { transform: scale(1); }
+  38% { transform: scale(1.15); }
+  43%, 100% { transform: scale(1); }
+}
+@keyframes xpPulseWeb {
+  0%, 75% { transform: scale(1); }
+  79% { transform: scale(1.15); }
+  83%, 100% { transform: scale(1); }
+}
+@keyframes xpTick {
+  0%, 76% { transform: scale(0); opacity: 0; }
+  80% { transform: scale(1.25); opacity: 1; }
+  83% { transform: scale(1); opacity: 1; }
+  92% { opacity: 1; }
+  97%, 100% { transform: scale(1); opacity: 0; }
+}
+.xp-req1 { animation: xpReq1 6s ease-in-out infinite both; }
+.xp-req2 { animation: xpReq2 6s ease-in-out infinite both; }
+.xp-res1 { animation: xpRes1 6s ease-in-out infinite both; }
+.xp-res2 { animation: xpRes2 6s ease-in-out infinite both; }
+.xp-pulse-api { animation: xpPulseApi 6s ease-in-out infinite both; }
+.xp-pulse-db { animation: xpPulseDb 6s ease-in-out infinite both; }
+.xp-pulse-web { animation: xpPulseWeb 6s ease-in-out infinite both; }
+.xp-tick { animation: xpTick 6s ease-out infinite both; }
+
+/* --- AI: a terminal types an approval (8s loop) --- */
+.xp-cover {
+  position: absolute;
+  inset: 0;
+  background: var(--color-ink);
+  transform-origin: right;
+  transform: scaleX(0);
+}
+@keyframes xpLife {
+  0%, 90% { opacity: 1; }
+  96%, 100% { opacity: 0; }
+}
+@keyframes xpC1 { 0%, 3% { transform: scaleX(1); } 11%, 100% { transform: scaleX(0); } }
+@keyframes xpC2 { 0%, 14% { transform: scaleX(1); } 22%, 100% { transform: scaleX(0); } }
+@keyframes xpC3 { 0%, 25% { transform: scaleX(1); } 33%, 100% { transform: scaleX(0); } }
+@keyframes xpC4 { 0%, 36% { transform: scaleX(1); } 44%, 100% { transform: scaleX(0); } }
+@keyframes xpStamp {
+  0%, 55% { transform: scale(2.2) rotate(-18deg); opacity: 0; }
+  60% { transform: scale(1) rotate(-8deg); opacity: 1; }
+  63% { transform: scale(1.07) rotate(-8deg); opacity: 1; }
+  66% { transform: scale(1) rotate(-8deg); opacity: 1; }
+  90% { transform: scale(1) rotate(-8deg); opacity: 1; }
+  96%, 100% { transform: scale(1) rotate(-8deg); opacity: 0; }
+}
+.xp-life { animation: xpLife 8s linear infinite both; }
+.xp-c1 { animation: xpC1 8s steps(16, end) infinite both; }
+.xp-c2 { animation: xpC2 8s steps(16, end) infinite both; }
+.xp-c3 { animation: xpC3 8s steps(16, end) infinite both; }
+.xp-c4 { animation: xpC4 8s steps(16, end) infinite both; }
+.xp-stamp { animation: xpStamp 8s ease-out infinite both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .xp,
+  .xp * {
+    animation: none !important;
+  }
+  .xp-stamp {
+    transform: rotate(-8deg);
+  }
+}
+/* ---------- How I work: step panels ---------- */
+/* Paused until the card is on screen. The default (unanimated) look is the finished picture,
+   so reduced motion still shows a complete panel. */
+.hw[data-live="false"],
+.hw[data-live="false"] * {
+  animation-play-state: paused !important;
+}
+
+@keyframes hwIn {
+  0% { transform: scale(0.6); opacity: 0; }
+  8% { transform: scale(1.06); opacity: 1; }
+  11% { transform: scale(1); opacity: 1; }
+  86% { transform: scale(1); opacity: 1; }
+  94%, 100% { transform: scale(1); opacity: 0; }
+}
+.hw-in {
+  animation: hwIn 7s ease-out infinite both;
+  animation-delay: var(--d, 0s);
+}
+
+@keyframes hwDrop {
+  0% { transform: translateY(-70px); opacity: 0; }
+  5% { opacity: 1; }
+  12% { transform: translateY(0); }
+  15% { transform: translateY(-5px); }
+  18% { transform: translateY(0); }
+  86% { transform: translateY(0); opacity: 1; }
+  94%, 100% { transform: translateY(0); opacity: 0; }
+}
+.hw-drop {
+  animation: hwDrop 7s ease-out infinite both;
+  animation-delay: var(--d, 0s);
+}
+
+@keyframes hwBar {
+  0% { transform: scaleX(0.12); }
+  28% { transform: scaleX(1); }
+  90% { transform: scaleX(1); }
+  96%, 100% { transform: scaleX(0.12); }
+}
+.hw-bar {
+  animation: hwBar 7s ease-in-out infinite both;
+  animation-delay: var(--d, 0s);
+}
+
+@keyframes hwLens {
+  0% { transform: translate(-30px, -50%); opacity: 0; }
+  8% { opacity: 1; }
+  20% { transform: translate(10px, -50%); }
+  45% { transform: translate(130px, -50%); }
+  86% { transform: translate(130px, -50%); opacity: 1; }
+  94%, 100% { transform: translate(130px, -50%); opacity: 0; }
+}
+.hw-lens {
+  animation: hwLens 7s ease-in-out infinite both;
+}
+
+@keyframes hwMark {
+  0%, 36% { transform: scaleX(0); opacity: 1; }
+  48% { transform: scaleX(1); opacity: 1; }
+  86% { transform: scaleX(1); opacity: 1; }
+  94%, 100% { transform: scaleX(1); opacity: 0; }
+}
+.hw-mark {
+  transform-origin: left center;
+  animation: hwMark 7s ease-out infinite both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hw,
+  .hw * {
+    animation: none !important;
+  }
+}
+/* ---------- Contact: TV news ticker ---------- */
+@keyframes tvTicker {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+.tv-ticker-track {
+  animation: tvTicker 26s linear infinite;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tv-ticker-track {
+    animation: none;
+    will-change: auto;
+  }
+}
+:focus-visible {
+  outline: 2px solid var(--color-signal);
+  outline-offset: 3px;
+}
+:focus-visible {
+  outline: 2px solid var(--color-signal);
+  outline-offset: 3px;
+}
