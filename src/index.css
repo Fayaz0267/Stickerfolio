@@ -173,7 +173,7 @@ html.has-cursor select {
 /* ---------- Cross-device safety ---------- */
 /* Slide-in animations must never create sideways scrolling. */
 html {
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 @supports (overflow: clip) {
   html {
