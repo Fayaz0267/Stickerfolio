@@ -591,7 +591,7 @@ export default function Nav() {
 
   return (
     <motion.div
-      className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-3"
+      className="pointer-events-none fixed inset-x-0 top-[max(1rem,env(safe-area-inset-top))] z-50 flex justify-center px-3"
       initial={false}
       animate={{ y: away ? -96 : 0, opacity: away ? 0 : 1 }}
       transition={
