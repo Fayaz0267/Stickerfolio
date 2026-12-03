@@ -77,7 +77,7 @@ export default function ProjectPager({ prev, next }: Props) {
           {next.title}
           <ArrowRight
             className={`${arrowClass} group-hover:translate-x-3`}
-            aria-hidden="true"
+            aria-hidden="false"
           />
         </span>
         {next.tagline && (
