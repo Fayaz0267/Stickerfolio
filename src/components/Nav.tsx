@@ -496,9 +496,6 @@ export default function Nav() {
     window.clearTimeout(closeTimer.current);
     closeTimer.current = window.setTimeout(() => setMenu((m) => (m === "hover" ? "closed" : m)), CLOSE_MS);
   };
-  const mouseOnly = (fn: () => void) => (e: { pointerType: string }) => {
-    if (e.pointerType === "mouse") fn();
-  };
 
   // Click / tap: pin the fan open, or close it if it is already pinned.
   const togglePin = () => {
@@ -662,8 +659,12 @@ export default function Nav() {
                 type="button"
                 // Full bar: the drop takes you home. Melted bar: it opens the fan.
                 onClick={(e) => (compact ? togglePin() : pick(e, "top"))}
-                onPointerEnter={mouseOnly(() => compact && hoverIn())}
-                onPointerLeave={mouseOnly(() => compact && hoverOut())}
+                onPointerEnter={(e) => {
+                  if (e.pointerType === "mouse" && compact) hoverIn();
+                }}
+                onPointerLeave={(e) => {
+                  if (e.pointerType === "mouse" && compact) hoverOut();
+                }}
                 aria-label={
                   compact
                     ? open
@@ -861,8 +862,12 @@ export default function Nav() {
                   aria-hidden="true"
                   className="pointer-events-auto absolute"
                   style={{ left: cx - zoneHalf, top: zoneTop, width: zoneHalf * 2, height: HH - zoneTop }}
-                  onPointerEnter={mouseOnly(hoverIn)}
-                  onPointerLeave={mouseOnly(hoverOut)}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType === "mouse") hoverIn();
+                  }}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType === "mouse") hoverOut();
+                  }}
                 />
                 {FAN.map((item, i) => {
                   const a = rad(A0 + i * step2);
@@ -875,8 +880,12 @@ export default function Nav() {
                       key={item.id}
                       href={item.id === "top" ? "/" : `/#${item.id}`}
                       onClick={(e) => pick(e, item.id)}
-                      onPointerEnter={mouseOnly(hoverIn)}
-                      onPointerLeave={mouseOnly(hoverOut)}
+                      onPointerEnter={(e) => {
+                        if (e.pointerType === "mouse") hoverIn();
+                      }}
+                      onPointerLeave={(e) => {
+                        if (e.pointerType === "mouse") hoverOut();
+                      }}
                       aria-label={item.name}
                       aria-current={isActive ? "location" : undefined}
                       style={{ left: cx + dx - S / 2, top: cy + dy - S / 2, width: S, height: S }}

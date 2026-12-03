@@ -8,6 +8,7 @@ import SkipLink from "./components/SkipLink";
 import Footer from "./components/Footer";
 import Analytics from "./components/Analytics";
 import Cursor from "./components/Cursor";
+import MusicToggle from "./components/MusicToggle";
 import StickerDefs from "./components/stickers/StickerDefs";
 import Home from "./pages/Home";
 import NotFound from "./pages/NotFound";
@@ -76,6 +77,7 @@ export default function App() {
       </Suspense>
       <Analytics />
       <Cursor />
+      <MusicToggle />
     </BrowserRouter>
   );
 }

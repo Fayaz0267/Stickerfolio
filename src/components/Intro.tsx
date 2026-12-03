@@ -10,6 +10,7 @@ import {
   useTransform,
 } from "motion/react";
 import type { MotionValue } from "motion/react";
+import { ArrowRight } from "lucide-react";
 import { SITE } from "../content/site";
 import { getLenis } from "../lib/lenis";
 import { introWillPlay, markIntroReady, markIntroSeen } from "../lib/intro";
@@ -24,19 +25,15 @@ import { FaceSticker, SparkSticker, StarSticker } from "./stickers/shapes";
   text slide in and keep scrolling. A greeting cycles through languages (each one named underneath)
   and lands on "I'm", the name drops in letter by letter, the full stop is stamped on with a burst of
   confetti, and a hand-drawn underline scribbles itself beneath it.
-  Skip shows a fill that counts down to the auto-close. The curtain leaves in three layers:
-  paper, then orange, then ink.
 
-  New in this version
-  - A loading counter in the corner runs from 000 to 100 over the length of the intro.
-  - The name tilts in 3D toward your cursor, and a soft orange glow follows it across the page.
-  - A spinning badge joins the stickers, and the confetti now includes little stars.
-  - The paper has a faint dot texture. Each greeting shows its language.
-
-  Fixed
-  - Space no longer scrolls the page when it closes the intro.
-  - The loading work (warmUp) is started in one tidy place, and runs only once.
-  - The intro is announced to screen readers as a dialog.
+  The Enter button
+  - The intro no longer closes by itself. It waits until the page has really loaded (the animation
+    has played, the window "load" event has fired, the fonts are ready and warmUp has finished),
+    then an ENTER button pops in. Clicking it (or pressing Enter, Space or Esc) opens the site.
+  - If something is slow, the button still appears after LOAD_CAP_MS, so nobody is stuck here.
+  - The loading counter in the corner climbs towards 92%, then fills to 100% when loading is done.
+  - Clicking Enter is a tap, so the background music (MusicToggle) starts at the same moment.
+  - The curtain leaves in three layers: paper, then orange, then ink.
 */
 
 /* ---------- Content you can edit ---------- */
@@ -59,7 +56,7 @@ const TAPE_EXTRA = ["Hyderabad, India", "Open to internships and freelance", "Sa
 /* ---------- Timing ---------- */
 
 const ease: [number, number, number, number] = [0.76, 0, 0.24, 1];
-const HOLD_MS = 4900;
+const LOAD_CAP_MS = 10000; // the Enter button appears after this long even if loading is not finished
 const GREET_START = 250; // ms before the first greeting
 const GREET_STEP = 350; // ms per greeting
 const NAME_AT = (GREET_START + (GREETINGS.length - 1) * GREET_STEP) / 1000 + 0.03; // seconds
@@ -132,11 +129,7 @@ function Sticker({
             transition={{ type: "spring", stiffness: 140, damping: 14 }}
             whileHover={reduce ? undefined : { scale: 1.12 }}
             whileTap={reduce ? undefined : { scale: 0.88 }}
-            onClick={(e) => {
-              // Playing with a sticker shouldn't close the intro.
-              e.stopPropagation();
-              setSpins((n) => n + 1);
-            }}
+            onClick={() => setSpins((n) => n + 1)}
           >
             {children}
           </motion.div>
@@ -206,11 +199,14 @@ export default function Intro() {
   const reduce = !!useReducedMotion();
   const firstName = SITE.name.split(" ").pop() ?? SITE.name;
   const letters = useMemo(() => firstName.split(""), [firstName]);
-  const hold = reduce ? 1400 : HOLD_MS;
 
   const [greet, setGreet] = useState(reduce ? GREETINGS.length - 1 : -1);
   const [settled, setSettled] = useState(reduce); // after the name has landed, letters can react to hover
   const [burst, setBurst] = useState<{ x: number; y: number } | null>(null);
+  // True once the page has really loaded: the Enter button shows up and the intro can be closed.
+  const [loaded, setLoaded] = useState(false);
+  const loadedRef = useRef(false);
+  const warm = useRef<Promise<unknown>>(Promise.resolve());
   const dotRef = useRef<HTMLSpanElement>(null);
 
   const year = new Date().getFullYear();
@@ -218,6 +214,9 @@ export default function Intro() {
     () => [SITE.role, `Portfolio ${year}`, "Available for internships"],
     [year],
   );
+
+  // The full stop lands after the last letter.
+  const dotAt = NAME_AT + letters.length * LETTER_STEP + 0.05;
 
   // Stickers lean toward the cursor, and so does the name.
   const px = useMotionValue(0);
@@ -229,7 +228,7 @@ export default function Intro() {
   const glowX = useTransform(sx, (v) => v * 520);
   const glowY = useTransform(sy, (v) => v * 360);
 
-  // The loading counter, 000 to 100 across the length of the intro.
+  // The loading counter: climbs towards 92, then fills to 100 once the page has loaded.
   const count = useMotionValue(0);
   const countText = useTransform(count, (v) => String(Math.round(v)).padStart(3, "0"));
 
@@ -238,12 +237,47 @@ export default function Intro() {
     setOpen(false);
   }, []);
 
-  // Start the heavy loading while the intro plays (or a moment after load if there is no intro).
   useEffect(() => {
-    warmUp(startedOpen.current ? "now" : "idle");
+    loadedRef.current = loaded;
+  }, [loaded]);
+
+  // Start the heavy loading while the intro plays (or a moment after load if there is no intro).
+  // Keep the result, so the Enter button can wait for it if warmUp returns a promise.
+  useEffect(() => {
+    warm.current = Promise.resolve(warmUp(startedOpen.current ? "now" : "idle")).catch(() => undefined);
   }, []);
 
-  // While open: lock scrolling, auto-close after the hold, allow keyboard skip.
+  // Work out when the page has loaded: the animation has played for a minimum time, the window
+  // "load" event has fired, the fonts are ready and warmUp is done. Capped, so it never hangs.
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    const timers: number[] = [];
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => {
+        timers.push(window.setTimeout(resolve, ms));
+      });
+
+    const minShow = wait(reduce ? 600 : (dotAt + 0.9) * 1000);
+    const pageLoaded = new Promise<void>((resolve) => {
+      if (document.readyState === "complete") resolve();
+      else window.addEventListener("load", () => resolve(), { once: true });
+    });
+    const fontsReady: Promise<unknown> = document.fonts ? document.fonts.ready : Promise.resolve();
+    const everything = Promise.all([pageLoaded, fontsReady, warm.current]);
+    const capped = Promise.race([everything, wait(LOAD_CAP_MS)]);
+
+    void Promise.all([minShow, capped]).then(() => {
+      if (alive) setLoaded(true);
+    });
+
+    return () => {
+      alive = false;
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [open, reduce, dotAt]);
+
+  // While open: lock scrolling and allow keyboard entry (only once the page has loaded).
   useEffect(() => {
     if (!open) return;
 
@@ -251,33 +285,28 @@ export default function Intro() {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    const timer = window.setTimeout(close, hold);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" || e.key === "Enter" || e.key === " ") {
-        e.preventDefault(); // Space would otherwise scroll the page as the intro closes
-        close();
-      }
+      if (e.key !== "Escape" && e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault(); // Space would otherwise scroll the page as the intro closes
+      if (loadedRef.current) close();
     };
     window.addEventListener("keydown", onKey);
 
     return () => {
-      window.clearTimeout(timer);
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
       getLenis()?.start();
     };
-  }, [open, close, hold]);
+  }, [open, close]);
 
   // Counter
   useEffect(() => {
     if (!open) return;
-    if (reduce) {
-      count.set(100);
-      return;
-    }
-    const controls = animate(count, 100, { duration: hold / 1000, ease: [0.5, 0, 0.25, 1] });
+    const controls = loaded
+      ? animate(count, 100, { duration: reduce ? 0 : 0.4, ease: "easeOut" })
+      : animate(count, 92, { duration: reduce ? 0 : dotAt + 0.9, ease: [0.2, 0.6, 0.3, 1] });
     return () => controls.stop();
-  }, [open, reduce, hold, count]);
+  }, [open, reduce, loaded, dotAt, count]);
 
   // Greeting: cycles through the list and stays on the last one.
   useEffect(() => {
@@ -288,8 +317,7 @@ export default function Intro() {
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [open, reduce]);
 
-  // The full stop lands after the last letter: burst confetti from where it actually is.
-  const dotAt = NAME_AT + letters.length * LETTER_STEP + 0.05;
+  // Burst confetti from where the full stop actually is.
   useEffect(() => {
     if (!open || reduce) return;
     const t1 = window.setTimeout(() => {
@@ -346,7 +374,6 @@ export default function Intro() {
             backgroundSize: "24px 24px",
           }}
           exit={{ y: "-100%", transition: { duration: 0.85, ease } }}
-          onClick={close}
           onPointerMove={(e) => {
             if (reduce) return;
             px.set(e.clientX / window.innerWidth - 0.5);
@@ -525,6 +552,28 @@ export default function Intro() {
             {SITE.role}
           </motion.p>
 
+          {/* The Enter button. Its space is always reserved, so nothing jumps when it pops in. */}
+          <div className="mt-5 flex h-14 items-center justify-center">
+            {loaded && (
+              <motion.button
+                type="button"
+                onClick={close}
+                initial={reduce ? false : { scale: 0.4, opacity: 0, y: 16 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                transition={{ type: "spring", stiffness: 320, damping: 16 }}
+                whileHover={reduce ? undefined : { scale: 1.06 }}
+                whileTap={reduce ? undefined : { scale: 0.94 }}
+                className="group inline-flex items-center gap-2 rounded-full border-2 border-ink bg-signal px-8 py-3 font-mono text-sm font-bold uppercase tracking-widest text-ink shadow-[4px_4px_0_0_var(--color-ink)]"
+              >
+                Enter
+                <ArrowRight
+                  className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1"
+                  aria-hidden="true"
+                />
+              </motion.button>
+            )}
+          </div>
+
           {/* Confetti from the full stop */}
           {burst && !reduce && (
             <div
@@ -581,33 +630,19 @@ export default function Intro() {
             aria-hidden="true"
             className="absolute bottom-6 left-6 font-mono text-xs uppercase tracking-widest"
           >
-            Loading{" "}
+            {loaded ? "Loaded" : "Loading"}{" "}
             <motion.span className="tabular-nums">{countText}</motion.span>%
           </p>
 
-          {/* Skip: the fill shows how long is left before it closes by itself */}
-          <div className="absolute bottom-6 right-6 flex items-center gap-3">
+          {/* Keyboard hint, shown once Enter is available */}
+          {loaded && (
             <span
               aria-hidden="true"
-              className="hidden font-mono text-[10px] uppercase tracking-widest opacity-50 md:block"
+              className="absolute bottom-6 right-6 hidden font-mono text-[10px] uppercase tracking-widest opacity-50 md:block"
             >
-              or press Esc
+              or press Enter
             </span>
-            <button
-              type="button"
-              onClick={close}
-              className="relative overflow-hidden rounded-full border-2 border-ink px-4 py-2 font-mono text-xs uppercase tracking-widest"
-            >
-              <motion.span
-                aria-hidden="true"
-                className="absolute inset-0 origin-left bg-signal/40"
-                initial={{ scaleX: 0 }}
-                animate={{ scaleX: 1 }}
-                transition={{ duration: hold / 1000, ease: "linear" }}
-              />
-              <span className="relative">Skip</span>
-            </button>
-          </div>
+          )}
         </motion.div>
       )}
     </AnimatePresence>
