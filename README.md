@@ -2,7 +2,7 @@
 
 A bold, sticker-style personal portfolio built with React, TypeScript and Vite. It has an animated intro, smooth scrolling, scroll-driven sections, a draggable 3D lanyard card and a command palette, and it is designed to work on phones, tablets and desktops.
 
-**Live site:** [your-site.vercel.app](https://fayaz-portfolio-gamma.vercel.app/) 
+**Live site:** [fayaz-portfolio](https://fayaz-portfolio-gamma.vercel.app/) 
 
 ![Portfolio screenshot](./docs/screenshot.png) <!-- add a screenshot at docs/screenshot.png -->
 
