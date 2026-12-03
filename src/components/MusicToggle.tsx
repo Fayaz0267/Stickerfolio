@@ -1,152 +1,156 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Volume2, VolumeX } from "lucide-react";
+import {
+  isSoundPlaying,
+  pauseSound,
+  playChime,
+  playClick,
+  playHover,
+  resumeSound,
+  setSoundEnabled,
+  unlockSound,
+} from "../lib/sound";
 
 /*
-  Background music + hover sound
-  - Browsers block sound until the visitor interacts with the page, so the music starts on the
-    first tap, click or key press anywhere. The button shows "sound on" from the start.
-  - The button mutes and unmutes EVERYTHING (music and hover sound). Muting is remembered for the
-    next visit.
-  - It pauses when the tab is hidden and resumes when the visitor comes back.
-  - Hover sound: whenever a mouse moves onto a link or button, HOVER_SRC plays a short blip. It only
-    works after the visitor has clicked or pressed a key once (browser rule), and not on touch
-    screens, because touch has no hover.
-  - Both files go in /public. Change SRC / HOVER_SRC if yours have different names.
+  Sound for the whole site, with no audio files
+  - The music and every sound effect are synthesised in the browser (see src/lib/sound.ts).
+  - Browsers block sound until the visitor interacts, so everything starts on the first tap, click
+    or key press anywhere. The button shows "sound on" from the start.
+  - The button mutes and unmutes EVERYTHING (music, hover blips, click pops). The choice is
+    remembered for the next visit.
+  - It pauses when the tab is hidden and carries on when the visitor comes back.
+  - Hover blip: whenever a mouse moves onto a link or button. Not on touch screens, which have no hover.
+  - Click pop: whenever a link or button is pressed, with a mouse or a finger.
+  - To silence a particular element, add data-no-sound to it (or to anything that contains it).
+    data-no-hover-sound still works too.
 */
 
-const SRC = "/music.m4a";
-const VOLUME = 0.3;
-const HOVER_SRC = "/click.mp3";
-const HOVER_VOLUME = 0.35;
-const HOVER_GAP_MS = 50; // never play two hover sounds closer together than this
-const HOVER_TARGETS = 'a[href], button, [role="button"], [data-hover-sound]';
-const KEY = "music-muted";
+const KEY = "site-sound"; // saved as "on" or "off"
+const DEFAULT_ON = true; // what a first-time visitor gets. Set to false to start muted.
+const HOVER_GAP_MS = 60; // never play two hover blips closer together than this
+const TARGETS = 'a[href], button, [role="button"], [data-hover-sound]';
+const SILENT = "[data-no-sound], [data-no-hover-sound], [data-music-toggle]";
 
-function savedMuted() {
+function readOn() {
   try {
-    return localStorage.getItem(KEY) === "1";
+    const v = localStorage.getItem(KEY);
+    return v === null ? DEFAULT_ON : v === "on";
   } catch {
-    return false;
+    return DEFAULT_ON;
   }
 }
 
-function saveMuted(muted: boolean) {
+function writeOn(on: boolean) {
   try {
-    if (muted) localStorage.setItem(KEY, "1");
-    else localStorage.removeItem(KEY);
+    localStorage.setItem(KEY, on ? "on" : "off");
   } catch {
     /* storage unavailable: the choice just isn't remembered */
   }
 }
 
+function targetOf(node: EventTarget | null): Element | null {
+  const el = (node as Element | null)?.closest?.(TARGETS) ?? null;
+  if (!el || el.hasAttribute("disabled") || el.closest(SILENT)) return null;
+  return el;
+}
+
 export default function MusicToggle() {
-  const [on, setOn] = useState(() => !savedMuted());
-  const wanted = useRef(on); // does the visitor want sound right now?
-  const audio = useRef<HTMLAudioElement | null>(null);
+  const [on, setOn] = useState(readOn);
 
-  const play = useCallback(async () => {
-    if (!audio.current) {
-      const a = new Audio(SRC);
-      a.loop = true;
-      a.volume = VOLUME;
-      audio.current = a;
-    }
-    try {
-      await audio.current.play();
-    } catch {
-      /* blocked until the visitor interacts; the first-tap listener or the button retries */
-    }
-  }, []);
-
-  // Start on the first tap, click or key press anywhere on the page (but not on the button itself,
-  // which handles its own tap).
+  // Keep the sound engine in step with the button.
   useEffect(() => {
-    if (!wanted.current) return;
-    const events = ["pointerdown", "keydown", "touchend"] as const;
+    setSoundEnabled(on);
+  }, [on]);
 
-    function start(e: Event) {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest?.("[data-music-toggle]")) return;
-      if (wanted.current) void play();
-      stop();
-    }
+  // Start on the first tap, click or key press anywhere (but not on the button itself, which
+  // handles its own tap).
+  useEffect(() => {
+    if (!on) return;
+    const events = ["pointerdown", "keydown", "touchend", "click"] as const;
+    let done = false;
+
     function stop() {
       events.forEach((name) => window.removeEventListener(name, start));
+    }
+    function start(e: Event) {
+      if (done) return;
+      if ((e.target as HTMLElement | null)?.closest?.("[data-music-toggle]")) return;
+      // Some events (like pointerdown on iPhones) don't count as a "real" tap for audio, so keep
+      // listening until one of them works.
+      void unlockSound().then((ok) => {
+        if (ok) {
+          done = true;
+          stop();
+        }
+      });
     }
 
     events.forEach((name) => window.addEventListener(name, start, { passive: true }));
     return stop;
-  }, [play]);
+  }, [on]);
 
   // Pause when the tab is hidden, resume when it is back.
   useEffect(() => {
     const onVisibility = () => {
-      const a = audio.current;
-      if (!a) return;
-      if (document.hidden) a.pause();
-      else if (wanted.current) void play();
+      if (document.hidden) pauseSound();
+      else resumeSound();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [play]);
+  }, []);
 
-  // Hover sound: a blip whenever the mouse moves onto a link or button.
+  // Hover blips and click pops.
   useEffect(() => {
-    // A few copies so quick hovers can overlap instead of cutting each other off.
-    const pool = Array.from({ length: 4 }, () => {
-      const a = new Audio(HOVER_SRC);
-      a.preload = "auto";
-      a.volume = HOVER_VOLUME;
-      return a;
-    });
-    let next = 0;
-    let lastTime = 0;
     let lastEl: Element | null = null;
+    let lastTime = 0;
 
     const onOver = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse" || !wanted.current || document.hidden) return;
-      const el = (e.target as Element | null)?.closest?.(HOVER_TARGETS) ?? null;
-      // Moving between children of the same button must not retrigger the sound.
+      if (e.pointerType !== "mouse") return;
+      const el = targetOf(e.target);
       if (!el) {
         lastEl = null;
         return;
       }
-      if (el === lastEl || el.hasAttribute("disabled") || el.closest("[data-no-hover-sound]")) return;
+      // Moving between children of the same button must not retrigger the sound.
+      if (el === lastEl) return;
       lastEl = el;
 
       const now = performance.now();
       if (now - lastTime < HOVER_GAP_MS) return;
       lastTime = now;
+      playHover();
+    };
 
-      const a = pool[next++ % pool.length];
-      a.currentTime = 0;
-      // Blocked until the visitor has interacted once: ignore the error, it just stays silent.
-      a.play().catch(() => {});
+    const onDown = (e: PointerEvent) => {
+      if (targetOf(e.target)) playClick();
     };
 
     document.addEventListener("pointerover", onOver, { passive: true });
-    return () => document.removeEventListener("pointerover", onOver);
+    document.addEventListener("pointerdown", onDown, { passive: true });
+    return () => {
+      document.removeEventListener("pointerover", onOver);
+      document.removeEventListener("pointerdown", onDown);
+    };
   }, []);
 
   const toggle = () => {
-    const a = audio.current;
-    const playing = !!a && !a.paused;
+    // Sound is "on" but nothing has started yet (the very first tap landed on this button): start it.
+    if (on && !isSoundPlaying()) {
+      void unlockSound().then((ok) => {
+        if (ok) playChime();
+      });
+      return;
+    }
 
-    if (wanted.current && playing) {
-      // Playing: mute it.
-      wanted.current = false;
-      a?.pause();
-      setOn(false);
-      saveMuted(true);
-    } else if (wanted.current) {
-      // Sound is "on" but nothing has started yet (the first tap landed on the button): start it.
-      void play();
-    } else {
-      // Muted: turn it back on.
-      wanted.current = true;
-      setOn(true);
-      saveMuted(false);
-      void play();
+    const next = !on;
+    setOn(next);
+    writeOn(next);
+    setSoundEnabled(next);
+    if (next) {
+      // This click is a real tap, so it is allowed to start the sound.
+      void unlockSound().then((ok) => {
+        if (ok) playChime();
+      });
     }
   };
 
@@ -155,11 +159,15 @@ export default function MusicToggle() {
       type="button"
       data-music-toggle
       onClick={toggle}
-      aria-label={on ? "Mute background music" : "Play background music"}
+      aria-label={on ? "Mute sound" : "Turn sound on"}
       aria-pressed={on}
       className="fixed bottom-4 left-4 z-50 grid h-11 w-11 place-items-center rounded-full border-2 border-ink bg-paper text-ink shadow-[3px_3px_0_0_var(--color-ink)] transition-transform active:scale-90"
     >
-      {on ? <Volume2 className="h-5 w-5" aria-hidden="true" /> : <VolumeX className="h-5 w-5" aria-hidden="true" />}
+      {on ? (
+        <Volume2 className="h-5 w-5" aria-hidden="true" />
+      ) : (
+        <VolumeX className="h-5 w-5" aria-hidden="true" />
+      )}
     </button>
   );
 }
