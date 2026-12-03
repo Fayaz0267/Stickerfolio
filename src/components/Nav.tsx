@@ -7,7 +7,6 @@ import {
   AnimatePresence,
   motion,
   useAnimationControls,
-  useMotionValue,
   useReducedMotion,
   useScroll,
   useSpring,
