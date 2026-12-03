@@ -90,7 +90,6 @@ const SPY = ITEMS.slice(1).map((i) => i.id);
 const GOO_BLUR = 6; // more = stickier, longer necks between blobs
 const GAP = 6; // px between blobs on the bar (close enough that they fuse)
 const MAIN = 56; // the brand drop's diameter
-const BLOB_H = 44; // height of every bar blob
 const SIDE = 42; // Search / Resume droplets in the fan
 const LOCK_MS = 1500; // after a pick, the highlight stays on the target while the page scrolls
 const PEEK_MS = 3000; // how long the full bar stays after you scroll up
