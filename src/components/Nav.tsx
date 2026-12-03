@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
+import type { MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   AnimatePresence,
-  animate,
   motion,
   useAnimationControls,
   useMotionValue,
@@ -12,100 +12,87 @@ import {
   useScroll,
   useSpring,
   useTransform,
+  useVelocity,
 } from "motion/react";
-import { ArrowDown, ArrowUp, Check } from "lucide-react";
+import {
+  Briefcase,
+  Check,
+  Clock as ClockIcon,
+  Download,
+  Home,
+  Layers,
+  Mail,
+  Search,
+  User,
+  Wrench,
+  X,
+} from "lucide-react";
 import { SITE } from "../content/site";
 import { introFresh, useIntroReady } from "../lib/intro";
 import { getLenis } from "../lib/lenis";
-import { openPalette, shortcutHint } from "../lib/palette";
+import { openPalette } from "../lib/palette";
 import { scrollToId } from "../lib/scrollTo";
 
 /*
-  Nav, gooey edition
-  ------------------
-  The whole nav is a set of separate blobs (brand, links, clock, search, resume). They sit a few
-  pixels apart and an SVG "goo" filter fuses them whenever they get close, so they behave like
-  liquid:
+  Nav, one liquid drop
+  --------------------
+  There is no bar at all. The nav is a single ink-coloured drop at the bottom centre of the screen.
 
-  - Collapse on scroll: links, clock, search and Resume shrink to nothing and melt into the brand
-    blob. A section blob and a "next" droplet pour out in their place.
-  - The active-link highlight is a liquid drop. Its leading edge races ahead and the trailing edge
-    lags, so it stretches as it travels. A teardrop hangs under the links capsule and follows it,
-    wobbling.
-  - Phones: a menu blob. Tapping it makes the section blobs and action blobs split off and pour
-    down into big tap targets, fusing with each other while they travel.
+  Closed
+  - The drop shows the icon of the section you are in, with a progress ring around it.
+  - It is alive: three tiny bubbles orbit it, budding off and merging back in.
+  - It reacts to scrolling: a second droplet trails behind it like inertia, stretching out of the
+    drop when you scroll fast, and the drop wobbles when the section changes.
 
-  How the goo works: the filter blurs the shapes, sharpens the alpha so the blur turns into
-  smooth bridges, then draws the ORIGINAL crisp graphic on top (feComposite "atop"). That is why
-  text stays sharp and only the gaps between blobs turn liquid.
-  Tune the feel with GOO_BLUR (more = stickier / longer necks) and the margins (GAP).
+  Open (tap the drop, or press Enter)
+  - The sections split off the drop and fly out into a fan above it. Search and Resume pop out to
+    its left and right. While they travel they fuse with the drop and with each other (the goo
+    filter), then settle as separate droplets. Closing sucks them back in.
+  - Orange droplet = where you are. Tap one to go there. Tap outside, or press Esc, to close.
+
+  Works the same on phones and desktop: it's tap/click only (no hover needed), the fan shrinks to fit
+  narrow screens, and it sits above the home-indicator area (add `viewport-fit=cover` to the
+  viewport meta tag in index.html).
+
+  How the goo works: the filter blurs the shapes, sharpens the alpha so the blur turns into smooth
+  bridges, then draws the ORIGINAL crisp graphic on top (feComposite "atop"), so icons and text
+  stay sharp and only the gaps between droplets turn liquid. Tune with GOO_BLUR.
 */
 
 /* ---------- Content you can edit ---------- */
 
-const TIMEZONE = "Asia/Kolkata";
-const CITY = "HYD";
-const STATUS = "Available"; // keep it about as short as the time so the blob doesn't change width
+type Item = { id: string; name: string; short: string; Icon: LucideIcon };
 
-const LINKS = [
-  { label: "About", id: "about", extra: "hidden sm:block" },
-  { label: "Work", id: "work", extra: "" },
-  { label: "Contact", id: "contact", extra: "" },
+// "top" is Home. The rest are the sections the scroll-spy watches, in page order.
+const ITEMS: Item[] = [
+  { id: "top", name: "Home", short: "Home", Icon: Home },
+  { id: "about", name: "About", short: "About", Icon: User },
+  { id: "now", name: "Now", short: "Now", Icon: ClockIcon },
+  { id: "expertise", name: "Expertise", short: "Skills", Icon: Wrench },
+  { id: "work", name: "Work", short: "Work", Icon: Briefcase },
+  { id: "process", name: "Process", short: "Process", Icon: Layers },
+  { id: "contact", name: "Contact", short: "Contact", Icon: Mail },
 ];
-
-// Sections the scroll-spy watches, in page order.
-const SPY = ["about", "now", "expertise", "work", "process", "contact"];
-const NAMES: Record<string, string> = {
-  top: "Home",
-  about: "About",
-  now: "Now",
-  expertise: "Expertise",
-  work: "Work",
-  process: "Process",
-  contact: "Contact",
-};
-// Sections without their own link keep the highlight on the nearest link.
-const SECTION_LINK: Record<string, string> = {
-  about: "about",
-  now: "about",
-  expertise: "about",
-  work: "work",
-  process: "work",
-  contact: "contact",
-};
+const SPY = ITEMS.slice(1).map((i) => i.id);
 
 /* ---------- Constants ---------- */
 
-const GOO_BLUR = 7; // blur radius of the goo filter
-const GAP = 6; // px between blobs on the bar (close enough that they fuse)
-const ITEM_H = 52; // height of a phone-menu blob
-const ITEM_GAP = 12; // gap between phone-menu blobs (they only fuse while moving)
-const NAV_H = 44;
-const LOCK_MS = 1500; // after a click, the highlight stays on the target while the page scrolls
-const PEEK_MS = 2600; // how long the full bar stays after you scroll up
-const EDGE_PX = 72; // moving the mouse this close to the top edge brings the full bar back
+const GOO_BLUR = 6; // more = stickier, longer necks between droplets
+const MAIN = 64; // the main drop's diameter
+const SIDE = 44; // Search / Resume droplets
+const ARC_FROM = 160; // the fan runs from this angle (degrees, 180 = straight left) ...
+const ARC_TO = 20; // ... to this one (0 = straight right)
+const LOCK_MS = 1500; // after a pick, the highlight stays on the target while the page scrolls
 
+const fly = { type: "spring", stiffness: 210, damping: 16 } as const; // wobbly, for droplets
 const spring = { type: "spring", stiffness: 420, damping: 34 } as const;
-const gooey = { type: "spring", stiffness: 240, damping: 20 } as const; // wobbly, for blobs
 
-const roll = {
-  enter: (d: number) => ({ y: d > 0 ? "100%" : "-100%", opacity: 0 }),
-  center: { y: "0%", opacity: 1 },
-  exit: (d: number) => ({ y: d > 0 ? "-100%" : "100%", opacity: 0 }),
-};
-
-const clockFormat = new Intl.DateTimeFormat("en-GB", {
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-  timeZone: TIMEZONE,
-});
+const rad = (deg: number) => (deg * Math.PI) / 180;
 
 // The current time in ms. Only ever called from event handlers, never while rendering.
 const stamp = () => Date.now();
-const pad = (n: number) => String(n).padStart(2, "0");
 
-// Freeze / unfreeze page scrolling (used while the phone menu is open).
+// Freeze / unfreeze page scrolling (used while the fan is open).
 const lockScroll = () => {
   getLenis()?.stop();
   document.documentElement.style.overflow = "hidden";
@@ -115,42 +102,33 @@ const unlockScroll = () => {
   getLenis()?.start();
 };
 
-/* ---------- Small hooks ---------- */
-
-function useMedia(query: string) {
+// Window width, so the fan can shrink to fit small phones.
+function useViewportWidth() {
   return useSyncExternalStore(
     (cb) => {
-      const m = window.matchMedia(query);
-      m.addEventListener("change", cb);
-      return () => m.removeEventListener("change", cb);
+      window.addEventListener("resize", cb);
+      return () => window.removeEventListener("resize", cb);
     },
-    () => window.matchMedia(query).matches,
-    () => false,
+    () => window.innerWidth,
+    () => 390,
   );
 }
 
-function useClock() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-  const parts = clockFormat.formatToParts(now);
-  return {
-    hh: parts.find((p) => p.type === "hour")?.value ?? "--",
-    mm: parts.find((p) => p.type === "minute")?.value ?? "--",
-    tick: now.getSeconds() % 2 === 0,
-  };
-}
+// Tiny bubbles that orbit the main drop, budding off and merging back in.
+const BUBBLES = [
+  { s: 13, from: 35, to: 47, spin: 9, bud: 3.2, start: 0 },
+  { s: 9, from: 35, to: 50, spin: 6.5, bud: 2.4, start: 120 },
+  { s: 7, from: 34, to: 52, spin: 11, bud: 4.1, start: 240 },
+];
 
-/* ---------- Small pieces ---------- */
+/* ---------- Pieces ---------- */
 
-// The goo filter. Rendered once, referenced from CSS as url(#nav-goo).
+// The goo filter. Rendered once, referenced from CSS as url(#drop-goo).
 function GooDefs() {
   return (
     <svg width="0" height="0" className="pointer-events-none absolute" aria-hidden="true" focusable="false">
       <defs>
-        <filter id="nav-goo" x="-20%" y="-60%" width="140%" height="220%" colorInterpolationFilters="sRGB">
+        <filter id="drop-goo" x="-10%" y="-10%" width="120%" height="120%" colorInterpolationFilters="sRGB">
           <feGaussianBlur in="SourceGraphic" stdDeviation={GOO_BLUR} result="blur" />
           <feColorMatrix
             in="blur"
@@ -158,175 +136,11 @@ function GooDefs() {
             values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -9"
             result="goo"
           />
-          {/* Crisp original on top of the liquid bridges, so text and edges stay sharp. */}
+          {/* Crisp original on top of the liquid bridges, so icons and text stay sharp. */}
           <feComposite in="SourceGraphic" in2="goo" operator="atop" />
         </filter>
       </defs>
     </svg>
-  );
-}
-
-// A blob on the bar. Its width melts to 0 (into the neighbour) when closed.
-function Slot({
-  open,
-  reduce,
-  delay = 0,
-  display = "flex",
-  className = "",
-  children,
-}: {
-  open: boolean;
-  reduce: boolean;
-  delay?: number;
-  display?: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <motion.div
-      // Clip left/right (so content can't spill while the blob is narrow) but let drips hang
-      // out of the top and bottom.
-      style={{ clipPath: "inset(-18px 0px -18px 0px)" }}
-      className={`relative h-11 shrink-0 items-center whitespace-nowrap rounded-full ${display} ${className}`}
-      initial={false}
-      animate={{ width: open ? "auto" : 0, marginLeft: open ? GAP : 0 }}
-      transition={reduce ? { duration: 0 } : { ...gooey, delay }}
-      inert={!open}
-    >
-      {children}
-    </motion.div>
-  );
-}
-
-// Letters roll up one by one to reveal a second copy underneath.
-function Roll({ text, on, reduce }: { text: string; on: boolean; reduce: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="relative inline-flex overflow-hidden"
-      style={{ height: "1rem", lineHeight: "1rem" }}
-    >
-      {text.split("").map((ch, i) => (
-        <motion.span
-          key={i}
-          className="relative inline-block"
-          animate={{ y: on && !reduce ? "-100%" : "0%" }}
-          transition={{ type: "spring", stiffness: 520, damping: 30, delay: i * 0.02 }}
-        >
-          <span className="block">{ch}</span>
-          <span className="absolute left-0 top-full block">{ch}</span>
-        </motion.span>
-      ))}
-    </span>
-  );
-}
-
-// A number that rolls like an odometer when it changes.
-function Odo({ value, dir }: { value: string; dir: number }) {
-  return (
-    <span className="relative block h-4 overflow-hidden tabular-nums leading-4">
-      <AnimatePresence mode="popLayout" initial={false} custom={dir}>
-        <motion.span
-          key={value}
-          custom={dir}
-          variants={roll}
-          initial="enter"
-          animate="center"
-          exit="exit"
-          className="block"
-          transition={spring}
-        >
-          {value}
-        </motion.span>
-      </AnimatePresence>
-    </span>
-  );
-}
-
-// Local time plus availability. Hover swaps the time for the status.
-function Clock({ reduce }: { reduce: boolean }) {
-  const { hh, mm, tick } = useClock();
-  const [hover, setHover] = useState(false);
-  const flip = hover && !reduce;
-
-  return (
-    <span
-      className="inline-flex h-11 items-center gap-2 px-4 font-mono text-[10px] uppercase tracking-widest"
-      onPointerEnter={(e) => e.pointerType === "mouse" && setHover(true)}
-      onPointerLeave={() => setHover(false)}
-    >
-      <span className="sr-only">
-        {CITY} time {hh}:{mm}. Available for internships and freelance work.
-      </span>
-      <span aria-hidden="true" className="relative flex h-2 w-2">
-        <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-60 motion-safe:animate-ping" />
-        <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-      </span>
-      <span aria-hidden="true" className="relative grid h-4 overflow-hidden leading-4">
-        <motion.span
-          className="col-start-1 row-start-1 tabular-nums"
-          animate={{ y: flip ? "-110%" : "0%" }}
-          transition={spring}
-        >
-          {CITY} {hh}
-          <span style={{ opacity: tick ? 1 : 0.25, transition: "opacity 0.2s" }}>:</span>
-          {mm}
-        </motion.span>
-        <motion.span
-          className="col-start-1 row-start-1"
-          initial={false}
-          animate={{ y: flip ? "0%" : "110%" }}
-          transition={spring}
-        >
-          {STATUS}
-        </motion.span>
-      </span>
-    </span>
-  );
-}
-
-// One link inside the links capsule. The liquid highlight lives in the capsule, not here.
-function NavItem({
-  link: l,
-  on,
-  hovering,
-  current,
-  reduce,
-  setEl,
-  onGo,
-  setHoverId,
-}: {
-  link: (typeof LINKS)[number];
-  on: boolean;
-  hovering: boolean;
-  current: boolean;
-  reduce: boolean;
-  setEl: (el: HTMLAnchorElement | null) => void;
-  onGo: (e: MouseEvent<HTMLAnchorElement>, id: string) => void;
-  setHoverId: (id: string | null) => void;
-}) {
-  return (
-    <motion.a
-      ref={setEl}
-      href={`/#${l.id}`}
-      onClick={(e) => onGo(e, l.id)}
-      // Touch has no hover, so a finger never puts the link in the "hovered" look.
-      onPointerEnter={(e) => e.pointerType !== "touch" && setHoverId(l.id)}
-      onPointerLeave={() => setHoverId(null)}
-      // Only keyboard focus counts as "hovered".
-      onFocus={(e) => {
-        if (e.currentTarget.matches(":focus-visible")) setHoverId(l.id);
-      }}
-      onBlur={() => setHoverId(null)}
-      aria-current={current ? "location" : undefined}
-      whileTap={reduce ? undefined : { scale: 0.92 }}
-      className={`relative z-10 touch-manipulation whitespace-nowrap rounded-full px-3 py-2.5 font-mono text-xs uppercase tracking-widest transition-colors duration-200 ${l.extra} ${
-        on ? "text-ink" : ""
-      }`}
-    >
-      <span className="sr-only">{l.label}</span>
-      <Roll text={l.label} on={hovering} reduce={reduce} />
-    </motion.a>
   );
 }
 
@@ -338,80 +152,31 @@ export default function Nav() {
   const reduce = !!useReducedMotion();
   const ready = useIntroReady();
   const [fresh] = useState(introFresh);
-  // Phones get the compact bar + the pouring menu. Matches Tailwind's `sm` breakpoint.
-  const mobile = useMedia("(max-width: 639px)");
+  const vw = useViewportWidth();
 
-  const { scrollYProgress } = useScroll();
+  const { scrollY, scrollYProgress } = useScroll();
   const progress = useSpring(scrollYProgress, { stiffness: 120, damping: 30, mass: 0.4 });
-
-  // A dot rides the progress ring, one step ahead of the stroke.
   const orbit = useTransform(progress, (v) => v * 360 - 90);
   const orbitOpacity = useTransform(progress, [0, 0.015], [0, 1]);
 
-  const jelly = useAnimationControls();
+  // Scroll inertia: a droplet trails behind the main drop, stretching out when you scroll fast.
+  const velocity = useVelocity(scrollY);
+  const dragRaw = useTransform(velocity, [-2200, 0, 2200], [-34, 0, 34]);
+  const dragY = useSpring(dragRaw, { stiffness: 110, damping: 9 });
+  const stretch = useTransform(dragY, [-34, 0, 34], [1.12, 1, 1.12]);
+
+  const wobble = useAnimationControls();
 
   // The section the scroll-spy last found. Only meaningful on the home page.
   const [spyActive, setSpyActive] = useState<string | null>(null);
   const active = pathname === "/" ? spyActive : null;
-  const [hoverId, setHoverId] = useState<string | null>(null);
-  const [hot, setHot] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const [peek, setPeek] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
-  const [brandHover, setBrandHover] = useState(false);
-  const [kbd, setKbd] = useState(false);
-  const [saved, setSaved] = useState(false);
-  // True while a page transition is running: the whole nav slides out of sight.
-  const [away, setAway] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  // After the intro has played, blobs no longer wait their turn when they open or close.
-  const [settled, setSettled] = useState(false);
-  const peekTimer = useRef<number | undefined>(undefined);
+  const [saved, setSaved] = useState(false);
+  // True while a page transition is running: the drop slides out of sight.
+  const [away, setAway] = useState(false);
   const savedTimer = useRef<number | undefined>(undefined);
-  const scrolledRef = useRef(false);
   const lock = useRef<{ id: string | null; until: number } | null>(null);
-
-  const menuShown = menuOpen && mobile && !away;
-
-  // Scrolled far enough to collapse; scrolling up briefly brings the full bar back.
-  useEffect(() => {
-    let last = window.scrollY;
-    const onScroll = () => {
-      const y = window.scrollY;
-      setScrolled(y > 240);
-      if (y < last - 8) {
-        setPeek(true);
-        window.clearTimeout(peekTimer.current);
-        peekTimer.current = window.setTimeout(() => setPeek(false), PEEK_MS);
-      } else if (y > last + 8) {
-        window.clearTimeout(peekTimer.current);
-        setPeek(false);
-      }
-      last = y;
-    };
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      window.clearTimeout(peekTimer.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    scrolledRef.current = scrolled;
-  }, [scrolled]);
-
-  // Moving the mouse to the very top edge of the screen brings the full bar back for a moment.
-  useEffect(() => {
-    const onMove = (e: globalThis.PointerEvent) => {
-      if (e.pointerType !== "mouse" || !scrolledRef.current || e.clientY > EDGE_PX) return;
-      setPeek(true);
-      window.clearTimeout(peekTimer.current);
-      peekTimer.current = window.setTimeout(() => setPeek(false), PEEK_MS);
-    };
-    window.addEventListener("pointermove", onMove, { passive: true });
-    return () => window.removeEventListener("pointermove", onMove);
-  }, []);
+  const open = menuOpen && !away;
 
   // Scroll-spy: which section is under the middle of the screen. Home page only.
   useEffect(() => {
@@ -449,24 +214,6 @@ export default function Nav() {
     };
   }, [pathname]);
 
-  // Pressing the palette shortcut presses the Search blob too.
-  useEffect(() => {
-    let t: number | undefined;
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        setKbd(true);
-        window.clearTimeout(t);
-        t = window.setTimeout(() => setKbd(false), 220);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.clearTimeout(t);
-      window.clearTimeout(savedTimer.current);
-    };
-  }, []);
-
   // PageTransition tells the nav when a transition starts and ends.
   useEffect(() => {
     const onTransition = (e: Event) => {
@@ -476,16 +223,9 @@ export default function Nav() {
     return () => window.removeEventListener("page-transition", onTransition);
   }, []);
 
-  // Once the intro has played, stop staggering the blobs.
+  // While the fan is open: freeze the page behind it and let Esc close it.
   useEffect(() => {
-    if (!ready) return;
-    const t = window.setTimeout(() => setSettled(true), 1800);
-    return () => window.clearTimeout(t);
-  }, [ready]);
-
-  // While the phone menu is open: freeze the page behind it and let Esc close it.
-  useEffect(() => {
-    if (!menuShown) return;
+    if (!open) return;
     lockScroll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setMenuOpen(false);
@@ -494,108 +234,47 @@ export default function Nav() {
     return () => {
       window.removeEventListener("keydown", onKey);
       unlockScroll();
+      window.clearTimeout(savedTimer.current);
     };
-  }, [menuShown]);
+  }, [open]);
 
-  const collapsed = !reduce && scrolled && !hot && !focused && !peek;
-  // Phones always use the compact bar; desktop collapses it on scroll.
-  const compact = mobile || collapsed;
-  const spyLink = active ? (SECTION_LINK[active] ?? null) : null;
-  const lensId = hoverId ?? spyLink;
-  const label = NAMES[active ?? "top"] ?? "Home";
-  const step = active ? SPY.indexOf(active) + 1 : 0;
-  const stepIndex = active ? SPY.indexOf(active) : -1;
-  const nextId = stepIndex < SPY.length - 1 ? SPY[stepIndex + 1] : null;
-  const nextName = nextId ? (NAMES[nextId] ?? nextId) : "top";
+  const currentId = active ?? "top";
+  const Current = (ITEMS.find((i) => i.id === currentId) ?? ITEMS[0]).Icon;
+  const currentName = ITEMS.find((i) => i.id === currentId)?.name ?? "Home";
 
-  // Which way the section name rolls (previous step kept in state, updated while rendering).
-  const [stepState, setStepState] = useState({ step, dir: 1 });
-  if (stepState.step !== step) {
-    setStepState({ step, dir: step >= stepState.step ? 1 : -1 });
-  }
-  const stepDir = stepState.dir;
-
-  // Squash and stretch the whole bar each time the current section changes.
-  const firstLabel = useRef(true);
+  // The drop wobbles each time the section changes.
+  const firstSection = useRef(true);
   useEffect(() => {
-    if (firstLabel.current) {
-      firstLabel.current = false;
+    if (firstSection.current) {
+      firstSection.current = false;
       return;
     }
     if (reduce) return;
-    jelly.start({
-      scaleX: [1, 1.05, 0.98, 1],
-      scaleY: [1, 0.92, 1.03, 1],
-      transition: { duration: 0.55, ease: "easeOut" },
+    wobble.start({
+      scaleX: [1, 1.2, 0.9, 1.04, 1],
+      scaleY: [1, 0.86, 1.1, 0.98, 1],
+      transition: { duration: 0.6, ease: "easeOut" },
     });
-  }, [label, reduce, jelly]);
+  }, [currentId, reduce, wobble]);
 
-  /* ----- The liquid highlight: two edges with different springs, plus a hanging drip ----- */
+  /* ----- Layout of the fan ----- */
 
-  const linkEls = useRef<Record<string, HTMLAnchorElement | null>>({});
-  const placed = useRef(false);
-  const lensL = useMotionValue(0);
-  const lensR = useMotionValue(0);
-  const lensW = useTransform([lensL, lensR], (v: number[]) => Math.max(0, v[1] - v[0]));
-  const dripTarget = useTransform([lensL, lensR], (v: number[]) => (v[0] + v[1]) / 2 - 7);
-  const dripX = useSpring(dripTarget, { stiffness: 120, damping: 12 });
-  const lensOn = lensId !== null;
-
-  useEffect(() => {
-    if (!lensId) return;
-    let alive = true;
-    const sync = (instant: boolean) => {
-      const el = linkEls.current[lensId];
-      if (!el || !alive) return;
-      const l = el.offsetLeft;
-      const r = l + el.offsetWidth;
-      if (instant || reduce || !placed.current) {
-        lensL.jump(l);
-        lensR.jump(r);
-        placed.current = true;
-        return;
-      }
-      // The edge in the direction of travel races ahead; the other drags behind.
-      const right = (l + r) / 2 > (lensL.get() + lensR.get()) / 2;
-      animate(lensL, l, { type: "spring", stiffness: right ? 150 : 420, damping: right ? 16 : 26 });
-      animate(lensR, r, { type: "spring", stiffness: right ? 420 : 150, damping: right ? 26 : 16 });
-    };
-    sync(false);
-    const onResize = () => sync(true);
-    window.addEventListener("resize", onResize);
-    // Link widths change once the web font arrives.
-    document.fonts?.ready.then(onResize);
-    return () => {
-      alive = false;
-      window.removeEventListener("resize", onResize);
-    };
-  }, [lensId, reduce, lensL, lensR]);
+  // Narrow phones get a smaller radius and smaller droplets so the fan always fits.
+  const S = vw < 360 ? 46 : 52; // section droplet size
+  const R = Math.min(158, (vw / 2 - 30 - S / 2) / Math.cos(rad(ARC_TO)));
+  const W = Math.ceil(2 * R * Math.cos(rad(ARC_TO)) + S + 24);
+  const H = Math.ceil(R + S / 2 + MAIN / 2 + 28);
+  const cx = W / 2;
+  const cy = H - MAIN / 2 - 4;
+  const step = (ARC_FROM - ARC_TO) / (ITEMS.length - 1);
+  const sideDx = MAIN / 2 + 10 + SIDE / 2;
 
   /* ----- Handlers ----- */
 
-  const expand = () => {
-    setPeek(true);
-    window.clearTimeout(peekTimer.current);
-    peekTimer.current = window.setTimeout(() => setPeek(false), 3000);
-  };
-
-  // Closes the phone menu and gives the page its scroll back straight away, so a scroll that
-  // starts in the same tap is not swallowed by the lock.
   const closeMenu = () => {
-    if (!menuShown) return;
+    if (!open) return;
     setMenuOpen(false);
     unlockScroll();
-  };
-
-  // A mouse or touch click sends you on your way: the bar lets go of hover and focus so it can
-  // collapse and follow the scroll. Keyboard activation (detail 0) keeps focus where it is.
-  const release = (e: MouseEvent<HTMLElement>) => {
-    closeMenu();
-    if (e.detail === 0) return;
-    e.currentTarget.blur();
-    setHoverId(null);
-    setHot(false);
-    setFocused(false);
   };
 
   const go = (id: string | null) => {
@@ -610,40 +289,24 @@ export default function Nav() {
     else window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const jumpTo = (id: string) => {
+  // A droplet was picked: let the page scroll again straight away, then travel.
+  const pick = (e: MouseEvent<HTMLElement>, id: string) => {
+    e.preventDefault();
+    closeMenu();
+    if (id === "top") {
+      go(null);
+      if (pathname === "/") scrollTop();
+      else navigate("/");
+      return;
+    }
     go(id);
     if (pathname === "/") scrollToId(id);
     else navigate("/", { state: { scrollTo: id } });
   };
 
-  const toSection = (e: MouseEvent<HTMLAnchorElement>, id: string) => {
-    e.preventDefault();
-    release(e);
-    jumpTo(id);
-  };
-
-  const toTop = (e: MouseEvent<HTMLAnchorElement>) => {
+  const onSearch = () => {
     closeMenu();
-    if (pathname !== "/") return;
-    e.preventDefault();
-    release(e);
-    go(null);
-    scrollTop();
-  };
-
-  const toNext = (e: MouseEvent<HTMLButtonElement>) => {
-    release(e);
-    if (nextId) jumpTo(nextId);
-    else {
-      go(null);
-      if (pathname === "/") scrollTop();
-      else navigate("/");
-    }
-  };
-
-  const toItem = (e: MouseEvent<HTMLButtonElement>, id: string) => {
-    release(e);
-    jumpTo(id);
+    openPalette();
   };
 
   const onResume = () => {
@@ -652,27 +315,37 @@ export default function Nav() {
     savedTimer.current = window.setTimeout(() => setSaved(false), 1800);
   };
 
-  const onSearch = () => {
-    closeMenu();
-    openPalette();
-  };
+  /* ----- Droplet props shared by every flying droplet ----- */
 
-  // While the intro plays the blobs pour out one after another; afterwards they react instantly.
-  const d = (i: number) => (settled ? 0 : (fresh ? 0.45 : 0.9) + i * 0.1);
-  const showFull = ready && !compact;
-  const showCompact = ready && compact;
+  const flight = (dx: number, dy: number, i: number) => ({
+    initial: reduce ? false : { x: -dx, y: dy, scale: 0.25, opacity: 0.6 },
+    animate: { x: 0, y: 0, scale: 1, opacity: 1 },
+    exit: reduce
+      ? { opacity: 0 }
+      : {
+          x: -dx,
+          y: dy,
+          scale: 0.25,
+          opacity: 0.6,
+          transition: { type: "spring" as const, stiffness: 320, damping: 28, delay: (ITEMS.length - i) * 0.02 },
+        },
+    transition: reduce ? { duration: 0 } : { ...fly, delay: 0.03 + i * 0.045 },
+  });
 
-  const blob = "bg-ink text-paper";
-  const monoBtn =
-    "inline-flex h-11 touch-manipulation items-center gap-1.5 px-4 font-mono text-xs uppercase tracking-widest";
+  const label = (i: number) => ({
+    initial: reduce ? false : { opacity: 0 },
+    animate: { opacity: 1, transition: { delay: reduce ? 0 : 0.28 + i * 0.045 } },
+    exit: { opacity: 0, transition: { duration: 0.08 } },
+  });
 
   return (
     <>
       <GooDefs />
+
       <motion.div
-        className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-50 flex justify-center px-3 [-webkit-tap-highlight-color:transparent] sm:top-4"
+        className="pointer-events-none fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] left-1/2 z-50 -translate-x-1/2 [-webkit-tap-highlight-color:transparent]"
         initial={false}
-        animate={{ y: away ? -140 : 0, opacity: away ? 0 : 1 }}
+        animate={{ y: away ? 220 : 0, opacity: away ? 0 : 1 }}
         transition={
           reduce
             ? { duration: 0 }
@@ -682,409 +355,202 @@ export default function Nav() {
         }
         inert={away}
       >
-        <motion.div className="w-full sm:w-auto" animate={jelly}>
-          {/* Everything in here is liquid: the filter fuses blobs that are close together,
-              and the drop-shadow outlines the merged shape in orange. */}
-          <div
-            className="flex flex-col items-stretch"
-            style={{ filter: "url(#nav-goo) drop-shadow(3px 3px 0 var(--color-signal))" }}
-          >
-            <motion.nav
-              aria-label="Main"
-              className="pointer-events-auto flex items-center justify-start"
-              initial={{ y: -90, opacity: 0 }}
-              animate={ready ? { y: 0, opacity: 1 } : { y: -90, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 140, damping: 16, delay: fresh ? 0.35 : 0.7 }}
-              onPointerEnter={(e) => {
-                if (e.pointerType === "mouse") setHot(true);
-              }}
-              onPointerLeave={() => {
-                setHot(false);
-                setHoverId(null);
-              }}
-              onFocus={(e) => {
-                if ((e.target as HTMLElement).matches(":focus-visible")) setFocused(true);
-              }}
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
-              }}
+        {/* Everything in here is liquid. The drop-shadow outlines the merged shape in orange, so
+            the drop reads on cream pages and on the dark Work panel alike. */}
+        <nav
+          aria-label="Main"
+          className="relative"
+          style={{
+            width: W,
+            height: H,
+            filter: "url(#drop-goo) drop-shadow(3px 3px 0 var(--color-signal))",
+          }}
+        >
+          {/* The trailing droplet: lags behind the drop when you scroll, then springs back in */}
+          <motion.span
+            aria-hidden="true"
+            className="absolute rounded-full bg-ink"
+            style={{ left: cx - 17, top: cy - 17, width: 34, height: 34, y: reduce ? 0 : dragY }}
+          />
+
+          {/* Bubbles that orbit the drop, budding off and merging back in */}
+          {!reduce && (
+            <motion.span
+              aria-hidden="true"
+              className="absolute block h-0 w-0"
+              style={{ left: cx, top: cy }}
+              initial={false}
+              animate={{ scale: open || !ready ? 0 : 1 }}
+              transition={fly}
             >
-              {/* Brand blob: progress ring, orbiting dot, arrow on hover */}
-              <Link
-                to="/"
-                onClick={toTop}
-                aria-label={`${SITE.name}, back to top`}
-                className={`relative grid h-11 w-11 shrink-0 touch-manipulation place-items-center rounded-full ${blob}`}
-                onPointerEnter={(e) => e.pointerType !== "touch" && setBrandHover(true)}
-                onPointerLeave={() => setBrandHover(false)}
-                onFocus={(e) => {
-                  if (e.currentTarget.matches(":focus-visible")) setBrandHover(true);
-                }}
-                onBlur={() => setBrandHover(false)}
-              >
-                <svg viewBox="0 0 36 36" className="absolute inset-1 -rotate-90" aria-hidden="true">
-                  <circle
-                    cx="18"
-                    cy="18"
-                    r="16"
-                    className="fill-none stroke-current"
-                    strokeOpacity="0.2"
-                    strokeWidth="2"
-                  />
-                  <motion.circle
-                    cx="18"
-                    cy="18"
-                    r="16"
-                    className="fill-none stroke-signal"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    style={{ pathLength: progress }}
-                  />
-                </svg>
+              {BUBBLES.map((b, i) => (
                 <motion.span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-1"
-                  style={{ rotate: orbit, opacity: orbitOpacity }}
+                  key={i}
+                  className="absolute block h-0 w-0"
+                  initial={{ rotate: b.start }}
+                  animate={{ rotate: b.start + 360 }}
+                  transition={{ duration: b.spin, repeat: Infinity, ease: "linear" }}
                 >
-                  <span className="absolute -right-px top-1/2 -mt-[3px] h-1.5 w-1.5 rounded-full bg-signal" />
+                  <motion.span
+                    className="absolute rounded-full bg-ink"
+                    style={{ width: b.s, height: b.s, left: -b.s / 2, top: -b.s / 2 }}
+                    animate={{ x: [b.from, b.to, b.from] }}
+                    transition={{ duration: b.bud, repeat: Infinity, ease: "easeInOut" }}
+                  />
                 </motion.span>
-                <span className="relative grid h-5 w-6 place-items-center overflow-hidden" aria-hidden="true">
-                  <AnimatePresence mode="wait" initial={false}>
-                    {brandHover && !reduce ? (
-                      <motion.span
-                        key="up"
-                        initial={{ y: 14, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: -14, opacity: 0 }}
-                        transition={spring}
-                        className="text-signal"
-                      >
-                        <ArrowUp className="h-4 w-4" />
-                      </motion.span>
-                    ) : (
-                      <motion.span
-                        key="mark"
-                        initial={{ y: 14, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: -14, opacity: 0 }}
-                        transition={spring}
-                        className="font-mono text-[10px] font-bold"
-                      >
-                        {SITE.shortName}
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
-                </span>
-              </Link>
+              ))}
+            </motion.span>
+          )}
 
-              {/* Links capsule with the liquid highlight and the hanging drip */}
-              <Slot open={showFull} reduce={reduce} delay={d(0)} display="hidden sm:flex" className={`${blob} p-1`}>
-                <motion.span
-                  aria-hidden="true"
-                  className="absolute bottom-1 top-1 rounded-full bg-signal"
-                  style={{ left: lensL, width: lensW }}
-                  initial={false}
-                  animate={{ opacity: lensOn ? 1 : 0 }}
-                  transition={{ duration: 0.2 }}
+          {/* The main drop. First in the DOM so keyboard users reach it first. */}
+          <motion.div
+            className="pointer-events-none absolute z-10"
+            style={{ left: cx - MAIN / 2, top: cy - MAIN / 2, width: MAIN, height: MAIN, scaleY: reduce ? 1 : stretch }}
+            animate={wobble}
+          >
+            <motion.button
+              type="button"
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-label={open ? "Close menu" : `Open menu. Current section: ${currentName}`}
+              aria-expanded={open}
+              aria-controls="drop-menu"
+              initial={{ scale: 0 }}
+              animate={{ scale: ready ? 1 : 0 }}
+              transition={{ ...fly, delay: ready ? (fresh ? 0.5 : 0.9) : 0 }}
+              whileTap={reduce ? undefined : { scale: 0.9 }}
+              className="pointer-events-auto relative grid h-full w-full touch-manipulation place-items-center rounded-full bg-ink text-paper"
+            >
+              <svg viewBox="0 0 36 36" className="absolute inset-1.5 -rotate-90" aria-hidden="true">
+                <circle cx="18" cy="18" r="16" className="fill-none stroke-current" strokeOpacity="0.2" strokeWidth="2" />
+                <motion.circle
+                  cx="18"
+                  cy="18"
+                  r="16"
+                  className="fill-none stroke-signal"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  style={{ pathLength: progress }}
                 />
-                <motion.span
-                  aria-hidden="true"
-                  className="absolute left-0 top-full -mt-1 block h-3.5 w-3.5"
-                  style={{ x: dripX }}
-                  initial={false}
-                  animate={{ scale: lensOn && !reduce ? 1 : 0 }}
-                  transition={gooey}
-                >
-                  <motion.span
-                    className="block h-full w-full rounded-full bg-ink"
-                    style={{ transformOrigin: "50% 0%" }}
-                    animate={reduce ? undefined : { scaleY: [1, 1.5, 1], y: [0, 2, 0] }}
-                    transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }}
-                  />
-                </motion.span>
-                {LINKS.map((l) => (
-                  <NavItem
-                    key={l.id}
-                    link={l}
-                    on={lensId === l.id}
-                    hovering={hoverId === l.id}
-                    current={active === l.id}
-                    reduce={reduce}
-                    setEl={(el) => {
-                      linkEls.current[l.id] = el;
-                    }}
-                    onGo={toSection}
-                    setHoverId={setHoverId}
-                  />
-                ))}
-              </Slot>
-
-              {/* Clock blob (large screens) */}
-              <Slot open={showFull} reduce={reduce} delay={d(1)} display="hidden lg:flex" className={blob}>
-                <Clock reduce={reduce} />
-              </Slot>
-
-              {/* Search blob */}
-              <Slot open={showFull} reduce={reduce} delay={d(2)} display="hidden sm:flex" className={blob}>
-                <motion.button
-                  type="button"
-                  onClick={openPalette}
-                  aria-label="Open command palette"
-                  className={`${monoBtn} rounded-full`}
-                  animate={{ scale: kbd ? 0.92 : 1 }}
-                  whileTap={reduce ? undefined : { scale: 0.92 }}
-                  transition={spring}
-                >
-                  {shortcutHint}
-                </motion.button>
-              </Slot>
-
-              {/* Resume blob */}
-              {SITE.resumeUrl && (
-                <Slot
-                  open={showFull}
-                  reduce={reduce}
-                  delay={d(3)}
-                  display="hidden sm:flex"
-                  className="bg-signal text-ink"
-                >
-                  <a href={SITE.resumeUrl} download onClick={onResume} className={`${monoBtn} group`}>
-                    Resume
-                    <span className="relative grid h-3.5 w-3.5 place-items-center" aria-hidden="true">
-                      <AnimatePresence mode="wait" initial={false}>
-                        {saved ? (
-                          <motion.span
-                            key="ok"
-                            initial={{ scale: 0, rotate: -90 }}
-                            animate={{ scale: 1, rotate: 0 }}
-                            exit={{ scale: 0 }}
-                            transition={spring}
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                          </motion.span>
-                        ) : (
-                          <motion.span
-                            key="dl"
-                            initial={{ scale: 0 }}
-                            animate={{ scale: 1 }}
-                            exit={{ scale: 0 }}
-                            transition={spring}
-                          >
-                            <ArrowDown className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-y-0.5" />
-                          </motion.span>
-                        )}
-                      </AnimatePresence>
-                    </span>
-                  </a>
-                </Slot>
-              )}
-
-              {/* Section blob: current section (rolling) and a step counter.
-                  Fills the bar on phones; on desktop it pours out when the links melt away. */}
-              <Slot
-                open={showCompact}
-                reduce={reduce}
-                delay={d(0)}
-                className={`${blob} ${mobile ? "min-w-0 flex-1" : ""}`}
+              </svg>
+              <motion.span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-1.5"
+                style={{ rotate: orbit, opacity: orbitOpacity }}
               >
-                <button
-                  type="button"
-                  onClick={mobile ? () => setMenuOpen((o) => !o) : expand}
-                  aria-label={
-                    mobile ? `Current section: ${label}. Open menu` : `Current section: ${label}. Show navigation`
-                  }
-                  className="flex h-11 min-w-0 flex-1 touch-manipulation items-center gap-2 px-4 font-mono text-xs uppercase tracking-widest"
-                >
-                  <motion.span
-                    aria-hidden="true"
-                    className="shrink-0 text-sm leading-none text-signal"
-                    animate={reduce ? undefined : { rotate: 360 }}
-                    transition={{ duration: 6, repeat: Infinity, ease: "linear" }}
-                  >
-                    ✦
-                  </motion.span>
-                  <span className="relative block h-4 overflow-hidden">
-                    <AnimatePresence mode="popLayout" initial={false} custom={stepDir}>
-                      <motion.span
-                        key={label}
-                        custom={stepDir}
-                        variants={roll}
-                        initial="enter"
-                        animate="center"
-                        exit="exit"
-                        className="block leading-4"
-                        transition={spring}
-                      >
-                        {label}
-                      </motion.span>
-                    </AnimatePresence>
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="ml-auto flex items-center pl-2 text-[10px] tracking-widest opacity-70"
-                  >
-                    <Odo value={pad(step)} dir={stepDir} />
-                    <span>/{pad(SPY.length)}</span>
-                  </span>
-                </button>
-              </Slot>
-
-              {/* "Next" droplet (desktop): on to the next section, or back to the top */}
-              <Slot
-                open={showCompact && !mobile}
-                reduce={reduce}
-                delay={d(1)}
-                display="hidden sm:flex"
-                className="bg-signal text-ink"
-              >
-                <motion.button
-                  type="button"
-                  onClick={toNext}
-                  aria-label={nextId ? `Next section: ${nextName}` : "Back to top"}
-                  className="group grid h-11 w-11 touch-manipulation place-items-center"
-                  whileTap={reduce ? undefined : { scale: 0.85 }}
-                  transition={spring}
-                >
-                  {nextId ? (
-                    <ArrowDown
-                      className="h-4 w-4 transition-transform duration-200 group-hover:translate-y-0.5"
-                      aria-hidden="true"
-                    />
+                <span className="absolute -right-px top-1/2 -mt-[3px] h-1.5 w-1.5 rounded-full bg-signal" />
+              </motion.span>
+              <span className="relative grid h-6 w-6 place-items-center overflow-hidden" aria-hidden="true">
+                <AnimatePresence mode="wait" initial={false}>
+                  {open ? (
+                    <motion.span
+                      key="x"
+                      initial={{ rotate: -90, scale: 0 }}
+                      animate={{ rotate: 0, scale: 1 }}
+                      exit={{ rotate: 90, scale: 0 }}
+                      transition={spring}
+                      className="text-signal"
+                    >
+                      <X className="h-5 w-5" />
+                    </motion.span>
                   ) : (
-                    <ArrowUp
-                      className="h-4 w-4 transition-transform duration-200 group-hover:-translate-y-0.5"
-                      aria-hidden="true"
-                    />
+                    <motion.span
+                      key={currentId}
+                      initial={{ y: 16, opacity: 0 }}
+                      animate={{ y: 0, opacity: 1 }}
+                      exit={{ y: -16, opacity: 0 }}
+                      transition={spring}
+                    >
+                      <Current className="h-5 w-5" />
+                    </motion.span>
                   )}
-                </motion.button>
-              </Slot>
+                </AnimatePresence>
+              </span>
+            </motion.button>
+          </motion.div>
 
-              {/* Menu blob (phones): two bars that morph into an X */}
-              <motion.button
-                type="button"
-                onClick={() => setMenuOpen((o) => !o)}
-                aria-label={menuShown ? "Close menu" : "Open menu"}
-                aria-expanded={menuShown}
-                aria-controls="mobile-menu"
-                className={`relative ml-1.5 grid h-11 w-11 shrink-0 touch-manipulation place-items-center rounded-full bg-signal text-ink sm:hidden`}
-                animate={{ scale: menuShown && !reduce ? 1.08 : 1 }}
-                whileTap={reduce ? undefined : { scale: 0.9 }}
-                transition={gooey}
-              >
-                <span className="relative block h-3 w-5" aria-hidden="true">
-                  <motion.span
-                    className="absolute left-0 block h-0.5 w-5 rounded-full bg-current"
-                    initial={false}
-                    animate={{ top: menuShown ? 5 : 0, rotate: menuShown ? 45 : 0 }}
-                    transition={reduce ? { duration: 0 } : spring}
-                  />
-                  <motion.span
-                    className="absolute left-0 block h-0.5 w-5 rounded-full bg-current"
-                    initial={false}
-                    animate={{ top: menuShown ? 5 : 10, rotate: menuShown ? -45 : 0 }}
-                    transition={reduce ? { duration: 0 } : spring}
-                  />
-                </span>
-              </motion.button>
-            </motion.nav>
-
-            {/* Phone menu: blobs split off the menu button and pour down. They are in the same
-                liquid group, so they fuse with the button and with each other on the way. */}
-            <AnimatePresence>
-              {menuShown && (
-                <div
-                  key="sheet"
-                  id="mobile-menu"
-                  role="group"
-                  aria-label="Menu"
-                  className="pointer-events-auto mt-3 flex flex-col sm:hidden"
-                  style={{ gap: ITEM_GAP }}
-                >
-                  {SPY.map((id, i) => {
-                    const cur = i === stepIndex;
-                    const from = -(NAV_H / 2 + ITEM_GAP + ITEM_H / 2 + i * (ITEM_H + ITEM_GAP));
-                    return (
-                      <motion.button
-                        key={id}
-                        type="button"
-                        onClick={(e) => toItem(e, id)}
-                        aria-current={cur ? "location" : undefined}
-                        style={{ height: ITEM_H, transformOrigin: "calc(100% - 22px) 50%" }}
-                        initial={reduce ? false : { y: from, scale: 0.12, opacity: 0.6 }}
-                        animate={{ y: 0, scale: 1, opacity: 1 }}
-                        exit={
-                          reduce
-                            ? { opacity: 0 }
-                            : {
-                                y: from,
-                                scale: 0.12,
-                                opacity: 0.6,
-                                transition: { type: "spring", stiffness: 300, damping: 26, delay: (SPY.length - i) * 0.025 },
-                              }
-                        }
-                        transition={{ type: "spring", stiffness: 230, damping: 19, delay: reduce ? 0 : i * 0.05 }}
-                        whileTap={reduce ? undefined : { scale: 0.96 }}
-                        className={`flex w-full touch-manipulation items-center gap-3 rounded-full px-6 text-left ${
-                          cur ? "bg-signal text-ink" : blob
-                        }`}
+          {/* The droplets. They start inside the main drop and fly out along the fan. */}
+          <AnimatePresence>
+            {open && (
+              <div key="fan" id="drop-menu" role="group" aria-label="Menu" className="absolute inset-0">
+                {ITEMS.map((item, i) => {
+                  const a = rad(ARC_FROM - i * step);
+                  const dx = R * Math.cos(a);
+                  const dy = R * Math.sin(a);
+                  const isActive = item.id === "top" ? active === null : active === item.id;
+                  const { Icon } = item;
+                  return (
+                    <motion.a
+                      key={item.id}
+                      href={item.id === "top" ? "/" : `/#${item.id}`}
+                      onClick={(e) => pick(e, item.id)}
+                      aria-label={item.name}
+                      aria-current={isActive ? "location" : undefined}
+                      style={{ left: cx + dx - S / 2, top: cy - dy - S / 2, width: S, height: S }}
+                      whileTap={reduce ? undefined : { scale: 0.92 }}
+                      className={`pointer-events-auto absolute grid touch-manipulation place-items-center rounded-full ${
+                        isActive ? "bg-signal text-ink" : "bg-ink text-paper"
+                      }`}
+                      {...flight(dx, dy, i)}
+                    >
+                      <motion.span
+                        className="flex flex-col items-center gap-0.5"
+                        {...label(i)}
                       >
-                        <motion.span
-                          className="flex w-full items-center gap-3"
-                          initial={reduce ? false : { opacity: 0 }}
-                          animate={{ opacity: 1, transition: { delay: reduce ? 0 : 0.2 + i * 0.05 } }}
-                          exit={{ opacity: 0, transition: { duration: 0.1 } }}
-                        >
-                          <span className="w-5 font-mono text-[10px] tracking-widest opacity-60">{pad(i + 1)}</span>
-                          <span className="flex-1 text-xl font-bold leading-none tracking-tight">{NAMES[id]}</span>
-                        </motion.span>
-                      </motion.button>
-                    );
-                  })}
+                        <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+                        <span className="font-mono text-[8px] uppercase leading-none tracking-wider">
+                          {item.short}
+                        </span>
+                      </motion.span>
+                    </motion.a>
+                  );
+                })}
 
-                  <div className="grid grid-cols-2" style={{ gap: ITEM_GAP }}>
-                    {[
-                      { key: "search", text: "Search", onClick: onSearch, cls: blob },
-                      ...(SITE.resumeUrl ? [{ key: "resume", text: saved ? "Saved" : "Resume", cls: "bg-signal text-ink" }] : []),
-                    ].map((b, j) => {
-                      const i = SPY.length + j;
-                      const from = -(NAV_H / 2 + ITEM_GAP + ITEM_H / 2 + i * (ITEM_H + ITEM_GAP));
-                      const common = {
-                        style: { height: ITEM_H, transformOrigin: "calc(100% - 22px) 50%" },
-                        initial: reduce ? false : { y: from, scale: 0.12, opacity: 0.6 },
-                        animate: { y: 0, scale: 1, opacity: 1 },
-                        exit: reduce
-                          ? { opacity: 0 }
-                          : { y: from, scale: 0.12, opacity: 0.6, transition: { type: "spring" as const, stiffness: 300, damping: 26 } },
-                        transition: { type: "spring" as const, stiffness: 230, damping: 19, delay: reduce ? 0 : i * 0.05 },
-                        whileTap: reduce ? undefined : { scale: 0.96 },
-                        className: `flex touch-manipulation items-center justify-center gap-2 rounded-full font-mono text-xs uppercase tracking-widest ${b.cls} ${
-                          !SITE.resumeUrl ? "col-span-2" : ""
-                        }`,
-                      };
-                      return b.key === "resume" ? (
-                        <motion.a key={b.key} href={SITE.resumeUrl} download onClick={onResume} {...common}>
-                          {b.text}
-                          {saved ? <Check className="h-4 w-4" aria-hidden="true" /> : <ArrowDown className="h-4 w-4" aria-hidden="true" />}
-                        </motion.a>
+                {/* Search flies out to the left of the drop, Resume to the right */}
+                <motion.button
+                  type="button"
+                  onClick={onSearch}
+                  aria-label="Open command palette"
+                  style={{ left: cx - sideDx - SIDE / 2, top: cy - SIDE / 2, width: SIDE, height: SIDE }}
+                  whileTap={reduce ? undefined : { scale: 0.92 }}
+                  className="pointer-events-auto absolute grid touch-manipulation place-items-center rounded-full bg-ink text-paper"
+                  {...flight(-sideDx, 0, 1)}
+                >
+                  <motion.span {...label(1)}>
+                    <Search className="h-[18px] w-[18px]" aria-hidden="true" />
+                  </motion.span>
+                </motion.button>
+
+                {SITE.resumeUrl && (
+                  <motion.a
+                    href={SITE.resumeUrl}
+                    download
+                    onClick={onResume}
+                    aria-label="Download resume"
+                    style={{ left: cx + sideDx - SIDE / 2, top: cy - SIDE / 2, width: SIDE, height: SIDE }}
+                    whileTap={reduce ? undefined : { scale: 0.92 }}
+                    className="pointer-events-auto absolute grid touch-manipulation place-items-center rounded-full bg-signal text-ink"
+                    {...flight(sideDx, 0, 2)}
+                  >
+                    <motion.span {...label(2)}>
+                      {saved ? (
+                        <Check className="h-[18px] w-[18px]" aria-hidden="true" />
                       ) : (
-                        <motion.button key={b.key} type="button" onClick={b.onClick} {...common}>
-                          {b.text}
-                        </motion.button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </AnimatePresence>
-          </div>
-        </motion.div>
+                        <Download className="h-[18px] w-[18px]" aria-hidden="true" />
+                      )}
+                    </motion.span>
+                  </motion.a>
+                )}
+              </div>
+            )}
+          </AnimatePresence>
+        </nav>
       </motion.div>
 
-      {/* Tap-outside scrim. In a portal so `position: fixed` isn't affected by the nav's
+      {/* Tap-outside scrim. In a portal so `position: fixed` isn't affected by the nav's own
           transforms and filter. */}
       {createPortal(
         <AnimatePresence>
-          {menuShown && (
+          {open && (
             <motion.button
               key="scrim"
               type="button"
@@ -1095,7 +561,7 @@ export default function Nav() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="fixed inset-0 z-40 bg-ink/50 backdrop-blur-sm sm:hidden"
+              className="fixed inset-0 z-40 bg-ink/40 backdrop-blur-[3px]"
             />
           )}
         </AnimatePresence>,
