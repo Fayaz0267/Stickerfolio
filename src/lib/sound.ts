@@ -3,35 +3,50 @@
   ------------------------------------------------------
   Everything is made live in the browser with the Web Audio API.
 
-  Music    A calm, slow ambient bed in C major, with no drums and no beat. Warm chords swell in and
-           out underneath a soft low drone, and every few seconds a gentle bell drifts over the top
-           and fades into a dark, spacious echo. Very quiet and easy to work or read next to.
-  Sounds   playHover()   a very soft blip (the pitch comes from the same scale as the music)
-           playClick()   a rounded "pop", like popping a sticker
-           playChime()   a short rising chime, for turning sound on
-           playWhoosh()  an airy sweep, handy for page transitions
+  Site music   A calm, slow ambient bed in C major, with no drums and no beat. Warm chords swell in
+               and out under a soft low drone, and every few seconds a gentle bell drifts over the
+               top into a dark, spacious echo.
+  Game music   A light, bouncy arcade loop (a bright arpeggio, a round bass and a soft beat). It
+               takes over from the site music while a game is running, then hands back.
+
+  Interface    playHover()   a very soft blip (the pitch comes from the same scale as the music)
+               playClick()   a rounded "pop", like popping a sticker
+               playChime()   a short rising chime, for turning sound on
+               playWhoosh()  an airy sweep, handy for page transitions
+
+  Game         startGameMusic() / stopGameMusic()   switch to the game loop and back
+               playStart()      a quick "ready, go" arpeggio
+               playCatch(n)     a bright "ding" for catching a star. Pass the current streak (0, 1,
+                                2...) and the pitch climbs with it, up to a point.
+               playBug()        a low, buzzy "bzzt-bonk" for catching a bug
+               playGameOver()   a slow, sinking phrase for losing
+               playWin()        a happy little fanfare
 
   Browsers only allow sound after the visitor has interacted with the page, so nothing starts until
-  unlockSound() is called from a click, tap or key press (MusicToggle does this for you).
+  unlockSound() is called from a click, tap or key press (MusicToggle does this for you). Muting
+  with the sound button silences all of it, including the game.
 
   Tweak the numbers just below to change the feel.
 */
 
 /* ---------- Things you can change ---------- */
 
-const BPM = 60; // slower = calmer
-const MUSIC_LEVEL = 0.3; // overall music volume, 0 to 1
-const SFX_LEVEL = 0.5; // overall volume of hover, click and chime sounds, 0 to 1
+const BPM = 60; // site music tempo. Slower = calmer
+const MUSIC_LEVEL = 0.3; // site music volume, 0 to 1
 const BELL_CHANCE = 0.22; // how often a bell plays (chance per second). 0 = chords only
+const GAME_BPM = 112; // game music tempo
+const GAME_LEVEL = 0.3; // game music volume, 0 to 1
+const SFX_LEVEL = 0.5; // volume of hover, click and game sounds, 0 to 1
 
 /* ---------- Music data ---------- */
 
-const STEP = 60 / BPM / 2; // one eighth note, in seconds
 const AHEAD = 0.2; // how far ahead the scheduler plans, in seconds
-const BARS = 8; // the loop length, in bars
 const PER_BAR = 8; // eighth-note steps in one bar
 
-// Each chord lasts two bars. "notes" are MIDI numbers; "root" is the low drone note.
+const STEP = 60 / BPM / 2; // one eighth note of the site music, in seconds
+const BARS = 8; // site music loop length, in bars
+
+// Site music: each chord lasts two bars. "notes" are MIDI numbers; "root" is the low drone note.
 // Cmaj7, Am7, Fmaj7, G6: soft and open, nothing tense.
 const CHORDS = [
   { root: 48, notes: [60, 64, 67, 71] },
@@ -40,26 +55,53 @@ const CHORDS = [
   { root: 43, notes: [55, 59, 62, 64] },
 ];
 
+const GAME_STEP = 60 / GAME_BPM / 2; // one eighth note of the game music
+const GAME_BARS = 4; // game music loop length, in bars
+
+// Game music: C, G, Am, F, one bar each. Bright, friendly, endlessly loopable.
+const GAME_CHORDS = [
+  { root: 48, notes: [60, 64, 67] },
+  { root: 43, notes: [59, 62, 67] },
+  { root: 45, notes: [57, 60, 64] },
+  { root: 41, notes: [57, 60, 65] },
+];
+// Which of [note 1, note 2, note 3, note 1 an octave up] the arpeggio plays on each step.
+const GAME_ARP = [0, 1, 2, 3, 2, 1, 2, 3];
+
 const HOVER_NOTES = [72, 74, 76, 79, 81, 84]; // C major pentatonic
+const CATCH_LADDER = [72, 74, 76, 79, 81, 84, 86, 88, 91]; // each catch in a streak climbs one rung
 
 const midiHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 
 /* ---------- The audio engine ---------- */
 
+type Kind = "ambient" | "game";
+
 type Engine = {
   ctx: AudioContext;
-  music: GainNode; // everything the music makes goes through here (faded in and out)
-  sfx: GainNode; // hover, click, chime and whoosh
-  pluck: GainNode; // plucks and bells: goes to the music and into the echo
+  music: GainNode; // site music goes through here (faded in and out)
+  game: GainNode; // game music goes through here
+  sfx: GainNode; // hover, click, chime, whoosh and the game sounds
+  pluck: GainNode; // bells: goes to the site music and into the echo
   noise: AudioBuffer; // one second of white noise, reused for drums and whooshes
 };
 
+type Track = { timer: number | undefined; nextTime: number; step: number };
+
 let engine: Engine | null = null;
 let enabled = true; // does the visitor want sound right now?
-let timer: number | undefined;
-let nextTime = 0;
-let step = 0;
+let gameOn = false; // is a game running? (switches which music plays)
 let lastHover = -1;
+
+const tracks: Record<Kind, Track> = {
+  ambient: { timer: undefined, nextTime: 0, step: 0 },
+  game: { timer: undefined, nextTime: 0, step: 0 },
+};
+
+const LEVEL: Record<Kind, number> = { ambient: MUSIC_LEVEL, game: GAME_LEVEL };
+const FADE_IN: Record<Kind, number> = { ambient: 1.5, game: 0.4 };
+const STEP_LEN: Record<Kind, number> = { ambient: STEP, game: GAME_STEP };
+const LOOP_STEPS: Record<Kind, number> = { ambient: BARS * PER_BAR, game: GAME_BARS * PER_BAR };
 
 function getEngine(): Engine | null {
   if (engine) return engine;
@@ -82,11 +124,15 @@ function getEngine(): Engine | null {
   music.gain.value = 0;
   music.connect(comp);
 
+  const game = ctx.createGain();
+  game.gain.value = 0;
+  game.connect(comp);
+
   const sfx = ctx.createGain();
   sfx.gain.value = SFX_LEVEL;
   sfx.connect(comp);
 
-  // A soft, dark echo (a dotted eighth note long) that makes the plucks feel spacious.
+  // A soft, dark echo (a dotted eighth note long) that makes the bells feel spacious.
   const echoIn = ctx.createGain();
   echoIn.gain.value = 0.55;
   const delay = ctx.createDelay(2);
@@ -110,7 +156,7 @@ function getEngine(): Engine | null {
   const data = noise.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
 
-  engine = { ctx, music, sfx, pluck, noise };
+  engine = { ctx, music, game, sfx, pluck, noise };
   return engine;
 }
 
@@ -172,7 +218,7 @@ type BurstOpts = {
   attack?: number;
 };
 
-// A short puff of filtered noise: hats, rim shots and whooshes.
+// A short puff of filtered noise: hats, thuds and whooshes.
 function burst(e: Engine, dest: AudioNode, o: BurstOpts) {
   const { ctx } = e;
   const src = ctx.createBufferSource();
@@ -198,9 +244,9 @@ function burst(e: Engine, dest: AudioNode, o: BurstOpts) {
   src.onended = () => env.disconnect();
 }
 
-/* ---------- The music ---------- */
+/* ---------- The site music ---------- */
 
-function scheduleStep(e: Engine, s: number, t0: number) {
+function scheduleAmbient(e: Engine, s: number, t0: number) {
   const bar = Math.floor(s / PER_BAR);
   const i = s % PER_BAR;
   const chord = CHORDS[Math.floor(bar / 2) % CHORDS.length];
@@ -244,7 +290,8 @@ function scheduleStep(e: Engine, s: number, t0: number) {
 
   // A soft bell every now and then, from the current chord, drifting into the echo.
   if (i % 2 === 0 && Math.random() < BELL_CHANCE * (STEP * 2)) {
-    const note = chord.notes[Math.floor(Math.random() * chord.notes.length)] + (Math.random() < 0.35 ? 12 : 0);
+    const note =
+      chord.notes[Math.floor(Math.random() * chord.notes.length)] + (Math.random() < 0.35 ? 12 : 0);
     tone(e, e.pluck, {
       type: "sine",
       freq: midiHz(note),
@@ -257,46 +304,124 @@ function scheduleStep(e: Engine, s: number, t0: number) {
   }
 }
 
-// Plans the next few notes. Runs every 25 ms and always stays a little ahead of the audio clock.
-function pump(e: Engine) {
-  const now = e.ctx.currentTime;
-  if (nextTime < now) nextTime = now + 0.05; // recover quietly after a stall
-  while (nextTime < now + AHEAD) {
-    scheduleStep(e, step, nextTime);
-    nextTime += STEP;
-    step = (step + 1) % (BARS * PER_BAR);
+/* ---------- The game music ---------- */
+
+function scheduleGame(e: Engine, s: number, t0: number) {
+  const bar = Math.floor(s / PER_BAR);
+  const i = s % PER_BAR;
+  const chord = GAME_CHORDS[bar % GAME_CHORDS.length];
+  const notes = [chord.notes[0], chord.notes[1], chord.notes[2], chord.notes[0] + 12];
+
+  // Arpeggio: a soft triangle with just a touch of square for that arcade sparkle.
+  const f = midiHz(notes[GAME_ARP[i]]);
+  tone(e, e.game, { type: "triangle", freq: f, t: t0, attack: 0.004, dur: 0.18, gain: 0.1, cutoff: 2600 });
+  tone(e, e.game, { type: "square", freq: f, t: t0, attack: 0.004, dur: 0.1, gain: 0.014, cutoff: 1800 });
+
+  // Round, bouncy bass.
+  if (i === 0 || i === 3 || i === 4) {
+    tone(e, e.game, {
+      type: "triangle",
+      freq: midiHz(chord.root),
+      t: t0,
+      attack: 0.008,
+      dur: 0.24,
+      gain: 0.2,
+      cutoff: 500,
+    });
+  }
+
+  // Soft kick on the 1 and 3, quiet hats on the off-beats.
+  if (i === 0 || i === 4) {
+    tone(e, e.game, {
+      type: "sine",
+      freq: 140,
+      glideTo: 48,
+      glideTime: 0.12,
+      t: t0,
+      attack: 0.004,
+      dur: 0.28,
+      gain: 0.3,
+    });
+  }
+  if (i % 2 === 1) {
+    burst(e, e.game, { type: "highpass", freq: 7500, t: t0, dur: 0.03, gain: 0.03 });
+  }
+
+  // A high bell on the first beat of every bar.
+  if (i === 0) {
+    tone(e, e.game, {
+      type: "sine",
+      freq: midiHz(chord.notes[2] + 12),
+      t: t0,
+      attack: 0.005,
+      dur: 0.5,
+      gain: 0.04,
+    });
   }
 }
 
-function startMusic(e: Engine) {
-  const t = e.ctx.currentTime;
-  e.music.gain.cancelScheduledValues(t);
-  e.music.gain.setValueAtTime(e.music.gain.value, t);
-  e.music.gain.linearRampToValueAtTime(MUSIC_LEVEL, t + 1.5);
-  if (timer !== undefined) return;
-  nextTime = t + 0.15;
-  step = 0;
-  timer = window.setInterval(() => pump(e), 25);
+/* ---------- Running the music ---------- */
+
+// Plans the next few notes. Runs every 25 ms and always stays a little ahead of the audio clock.
+function pump(e: Engine, kind: Kind) {
+  const tr = tracks[kind];
+  const now = e.ctx.currentTime;
+  if (tr.nextTime < now) tr.nextTime = now + 0.05; // recover quietly after a stall
+  while (tr.nextTime < now + AHEAD) {
+    if (kind === "ambient") scheduleAmbient(e, tr.step, tr.nextTime);
+    else scheduleGame(e, tr.step, tr.nextTime);
+    tr.nextTime += STEP_LEN[kind];
+    tr.step = (tr.step + 1) % LOOP_STEPS[kind];
+  }
 }
 
-function fadeOutMusic(e: Engine) {
+// Which music should be heard right now, if any.
+function wanted(kind: Kind) {
+  return enabled && (kind === "game") === gameOn;
+}
+
+function busOf(e: Engine, kind: Kind) {
+  return kind === "ambient" ? e.music : e.game;
+}
+
+function startTrack(e: Engine, kind: Kind) {
+  const bus = busOf(e, kind);
   const t = e.ctx.currentTime;
-  e.music.gain.cancelScheduledValues(t);
-  e.music.gain.setValueAtTime(e.music.gain.value, t);
-  e.music.gain.linearRampToValueAtTime(0, t + 0.25);
-  // Once it has faded, stop planning notes. (If sound came back in the meantime, keep going.)
+  bus.gain.cancelScheduledValues(t);
+  bus.gain.setValueAtTime(bus.gain.value, t);
+  bus.gain.linearRampToValueAtTime(LEVEL[kind], t + FADE_IN[kind]);
+
+  const tr = tracks[kind];
+  if (tr.timer !== undefined) return;
+  tr.nextTime = t + 0.15;
+  tr.step = 0;
+  tr.timer = window.setInterval(() => pump(e, kind), 25);
+}
+
+function stopTrack(e: Engine, kind: Kind) {
+  const bus = busOf(e, kind);
+  const t = e.ctx.currentTime;
+  bus.gain.cancelScheduledValues(t);
+  bus.gain.setValueAtTime(bus.gain.value, t);
+  bus.gain.linearRampToValueAtTime(0, t + 0.25);
+
+  // Once it has faded, stop planning notes. (If it was wanted again in the meantime, keep going.)
   window.setTimeout(() => {
-    if (!enabled && timer !== undefined) {
-      window.clearInterval(timer);
-      timer = undefined;
+    const tr = tracks[kind];
+    if (!wanted(kind) && tr.timer !== undefined) {
+      window.clearInterval(tr.timer);
+      tr.timer = undefined;
     }
   }, 350);
 }
 
 function apply() {
-  if (!engine) return;
-  if (enabled) startMusic(engine);
-  else fadeOutMusic(engine);
+  const e = engine;
+  if (!e) return;
+  (["ambient", "game"] as const).forEach((kind) => {
+    if (wanted(kind)) startTrack(e, kind);
+    else stopTrack(e, kind);
+  });
 }
 
 /* ---------- Controls ---------- */
@@ -321,9 +446,14 @@ export function setSoundEnabled(on: boolean) {
   apply();
 }
 
-/** True while the music is actually playing. */
+/** True while some music is actually playing. */
 export function isSoundPlaying() {
-  return engine !== null && enabled && engine.ctx.state === "running" && timer !== undefined;
+  return (
+    engine !== null &&
+    enabled &&
+    engine.ctx.state === "running" &&
+    (tracks.ambient.timer !== undefined || tracks.game.timer !== undefined)
+  );
 }
 
 /** Freeze everything, for example when the tab is hidden. */
@@ -334,6 +464,19 @@ export function pauseSound() {
 /** Carry on after pauseSound(), if the visitor still wants sound. */
 export function resumeSound() {
   if (engine && enabled) engine.ctx.resume().catch(() => {});
+}
+
+/** Switch from the site music to the game music. Call it when the game starts. */
+export function startGameMusic() {
+  gameOn = true;
+  apply();
+  void unlockSound(); // in case the game's Start button is the very first thing the visitor taps
+}
+
+/** Back to the site music. Call it when the game ends, and when the game section unmounts. */
+export function stopGameMusic() {
+  gameOn = false;
+  apply();
 }
 
 /* ---------- Sound effects ---------- */
@@ -396,5 +539,130 @@ export function playWhoosh() {
     attack: 0.18,
     dur: 0.55,
     gain: 0.22,
+  });
+}
+
+/* ---------- Game sounds ---------- */
+
+/** "Ready, go": a quick rising arpeggio for pressing Start. */
+export function playStart() {
+  const e = ready();
+  if (!e) return;
+  const t = e.ctx.currentTime;
+  [60, 64, 67, 72].forEach((m, k) => {
+    tone(e, e.sfx, {
+      type: "triangle",
+      freq: midiHz(m),
+      t: t + k * 0.07,
+      attack: 0.004,
+      dur: 0.22,
+      gain: 0.13,
+      cutoff: 3200,
+    });
+  });
+  tone(e, e.sfx, { type: "sine", freq: midiHz(84), t: t + 0.28, attack: 0.004, dur: 0.3, gain: 0.05 });
+}
+
+/**
+ * A bright "ding" for catching a star. Pass the current streak (0 for the first catch, 1 for the
+ * next one in a row, and so on) and the pitch climbs a step each time, up to the top of the ladder.
+ */
+export function playCatch(streak = 0) {
+  const e = ready();
+  if (!e) return;
+  const t = e.ctx.currentTime;
+  const rung = Math.min(Math.max(0, Math.floor(streak)), CATCH_LADDER.length - 1);
+  const f = midiHz(CATCH_LADDER[rung]);
+  tone(e, e.sfx, { type: "triangle", freq: f, t, attack: 0.003, dur: 0.16, gain: 0.16, cutoff: 4000 });
+  tone(e, e.sfx, { type: "triangle", freq: f * 1.5, t: t + 0.07, attack: 0.003, dur: 0.22, gain: 0.14, cutoff: 4500 });
+  tone(e, e.sfx, { type: "sine", freq: f * 3, t: t + 0.07, attack: 0.003, dur: 0.12, gain: 0.03 });
+}
+
+/** A low, buzzy "bzzt-bonk" for catching a bug. Clearly an error, but not harsh. */
+export function playBug() {
+  const e = ready();
+  if (!e) return;
+  const t = e.ctx.currentTime;
+  tone(e, e.sfx, {
+    type: "square",
+    freq: 190,
+    glideTo: 150,
+    t,
+    attack: 0.003,
+    dur: 0.1,
+    gain: 0.12,
+    cutoff: 1100,
+  });
+  tone(e, e.sfx, {
+    type: "square",
+    freq: 140,
+    glideTo: 85,
+    t: t + 0.09,
+    attack: 0.003,
+    dur: 0.2,
+    gain: 0.14,
+    cutoff: 900,
+  });
+  burst(e, e.sfx, { type: "lowpass", freq: 400, t: t + 0.09, dur: 0.12, gain: 0.1 });
+}
+
+/** A slow, sinking phrase for losing. */
+export function playGameOver() {
+  const e = ready();
+  if (!e) return;
+  const t = e.ctx.currentTime;
+  [67, 64, 60].forEach((m, k) => {
+    tone(e, e.sfx, {
+      type: "triangle",
+      freq: midiHz(m),
+      t: t + k * 0.2,
+      attack: 0.01,
+      dur: 0.3,
+      gain: 0.16,
+      cutoff: 2200,
+    });
+  });
+  // The last note sags downwards and rings out.
+  tone(e, e.sfx, {
+    type: "triangle",
+    freq: midiHz(55),
+    glideTo: midiHz(55) * 0.88,
+    glideTime: 1,
+    t: t + 0.6,
+    attack: 0.01,
+    dur: 0.9,
+    gain: 0.16,
+    cutoff: 1800,
+  });
+  tone(e, e.sfx, { type: "sine", freq: midiHz(43), t: t + 0.6, attack: 0.02, dur: 1, gain: 0.12, cutoff: 300 });
+}
+
+/** A happy little fanfare, for winning. */
+export function playWin() {
+  const e = ready();
+  if (!e) return;
+  const t = e.ctx.currentTime;
+  [60, 64, 67, 72, 76].forEach((m, k) => {
+    tone(e, e.sfx, {
+      type: "triangle",
+      freq: midiHz(m),
+      t: t + k * 0.08,
+      attack: 0.004,
+      dur: 0.25,
+      gain: 0.13,
+      cutoff: 3500,
+    });
+  });
+  // Finish on a full, ringing chord.
+  [72, 76, 79].forEach((m) => {
+    tone(e, e.sfx, {
+      type: "triangle",
+      freq: midiHz(m),
+      t: t + 0.45,
+      attack: 0.01,
+      dur: 0.8,
+      gain: 0.1,
+      cutoff: 3000,
+    });
   });
 }
