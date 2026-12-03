@@ -16,7 +16,7 @@ import { Volume2, VolumeX } from "lucide-react";
 
 const SRC = "/music.m4a";
 const VOLUME = 0.3;
-const HOVER_SRC = "/hover.mp3";
+const HOVER_SRC = "/click.mp3";
 const HOVER_VOLUME = 0.35;
 const HOVER_GAP_MS = 50; // never play two hover sounds closer together than this
 const HOVER_TARGETS = 'a[href], button, [role="button"], [data-hover-sound]';
