@@ -1,10 +1,10 @@
-import ReactDOM from "react-dom/client";
-import "./index.css";   // <- whatever your original file was
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import "./index.css";
 import App from "./App";
-import { SoundProvider } from "./SoundProvider";
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <SoundProvider>
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
     <App />
-    </SoundProvider>
+  </StrictMode>,
 );

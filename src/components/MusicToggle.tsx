@@ -2,16 +2,24 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Volume2, VolumeX } from "lucide-react";
 
 /*
-  Background music
+  Background music + hover sound
   - Browsers block sound until the visitor interacts with the page, so the music starts on the
     first tap, click or key press anywhere. The button shows "sound on" from the start.
-  - The button mutes and unmutes. Muting is remembered for the next visit.
+  - The button mutes and unmutes EVERYTHING (music and hover sound). Muting is remembered for the
+    next visit.
   - It pauses when the tab is hidden and resumes when the visitor comes back.
-  - The file is put in /public. Change SRC if yours has a different name.
+  - Hover sound: whenever a mouse moves onto a link or button, HOVER_SRC plays a short blip. It only
+    works after the visitor has clicked or pressed a key once (browser rule), and not on touch
+    screens, because touch has no hover.
+  - Both files go in /public. Change SRC / HOVER_SRC if yours have different names.
 */
 
 const SRC = "/music.m4a";
 const VOLUME = 0.3;
+const HOVER_SRC = "/hover.mp3";
+const HOVER_VOLUME = 0.35;
+const HOVER_GAP_MS = 50; // never play two hover sounds closer together than this
+const HOVER_TARGETS = 'a[href], button, [role="button"], [data-hover-sound]';
 const KEY = "music-muted";
 
 function savedMuted() {
@@ -33,7 +41,7 @@ function saveMuted(muted: boolean) {
 
 export default function MusicToggle() {
   const [on, setOn] = useState(() => !savedMuted());
-  const wanted = useRef(on); // does the visitor want music right now?
+  const wanted = useRef(on); // does the visitor want sound right now?
   const audio = useRef<HTMLAudioElement | null>(null);
 
   const play = useCallback(async () => {
@@ -81,6 +89,44 @@ export default function MusicToggle() {
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [play]);
+
+  // Hover sound: a blip whenever the mouse moves onto a link or button.
+  useEffect(() => {
+    // A few copies so quick hovers can overlap instead of cutting each other off.
+    const pool = Array.from({ length: 4 }, () => {
+      const a = new Audio(HOVER_SRC);
+      a.preload = "auto";
+      a.volume = HOVER_VOLUME;
+      return a;
+    });
+    let next = 0;
+    let lastTime = 0;
+    let lastEl: Element | null = null;
+
+    const onOver = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || !wanted.current || document.hidden) return;
+      const el = (e.target as Element | null)?.closest?.(HOVER_TARGETS) ?? null;
+      // Moving between children of the same button must not retrigger the sound.
+      if (!el) {
+        lastEl = null;
+        return;
+      }
+      if (el === lastEl || el.hasAttribute("disabled") || el.closest("[data-no-hover-sound]")) return;
+      lastEl = el;
+
+      const now = performance.now();
+      if (now - lastTime < HOVER_GAP_MS) return;
+      lastTime = now;
+
+      const a = pool[next++ % pool.length];
+      a.currentTime = 0;
+      // Blocked until the visitor has interacted once: ignore the error, it just stays silent.
+      a.play().catch(() => {});
+    };
+
+    document.addEventListener("pointerover", onOver, { passive: true });
+    return () => document.removeEventListener("pointerover", onOver);
+  }, []);
 
   const toggle = () => {
     const a = audio.current;
