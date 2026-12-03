@@ -22,7 +22,6 @@ import {
   Home,
   Layers,
   Mail,
-  Search,
   User,
   Wrench,
   X,
@@ -54,7 +53,7 @@ import { scrollToId } from "../lib/scrollTo";
 
   The fan (while the bar is melted)
   - Put the cursor on the drop or the name blob and the droplets split off and fall out in a fan
-    below it right away, with all sections plus Search and Resume. They fuse with the drop and each
+    below it right away, one droplet per section. They fuse with the drop and each
     other while they travel. Move the cursor away and they are sucked back in.
   - Click or tap the drop to pin the fan open (this is how it works on touch); tap outside or press
     Esc to close. Scrolling closes it.
@@ -84,13 +83,14 @@ const ITEMS: Item[] = [
   { id: "contact", name: "Contact", short: "Contact", Icon: Mail, bar: "hidden sm:flex" },
 ];
 const SPY = ITEMS.slice(1).map((i) => i.id);
+// The droplets in the fan. Expertise is left out so the fan stays small (it is still in the full bar).
+const FAN = ITEMS.filter((i) => i.id !== "expertise");
 
 /* ---------- Constants ---------- */
 
 const GOO_BLUR = 6; // more = stickier, longer necks between blobs
 const GAP = 6; // px between blobs on the bar (close enough that they fuse)
 const MAIN = 56; // the brand drop's diameter
-const SIDE = 42; // Search / Resume droplets in the fan
 const LOCK_MS = 1500; // after a pick, the highlight stays on the target while the page scrolls
 const PEEK_MS = 3000; // how long the full bar stays after you scroll up
 const CLOSE_MS = 450; // the fan waits this long after the cursor leaves the whole menu before closing
@@ -466,16 +466,15 @@ export default function Nav() {
 
   /* ----- Layout of the fan (it hangs below the bar) ----- */
 
-  const S = mobile ? (vw < 360 ? 42 : 44) : 50; // section droplet size
-  const A0 = mobile ? 205 : 215; // the fan runs from this angle ...
-  const A1 = mobile ? 335 : 325; // ... to this one (270 = straight down)
-  const R = mobile ? Math.min(150, (vw / 2 - 14 - S / 2) / Math.cos(rad(25))) : 190;
-  const Ri = mobile ? 95 : 105; // radius of the inner pair (Search, Resume)
+  const S = mobile ? (vw < 360 ? 40 : 42) : 46; // droplet size
+  const A0 = mobile ? 205 : 210; // the fan runs from this angle ...
+  const A1 = mobile ? 335 : 330; // ... to this one (270 = straight down)
+  const R = mobile ? Math.min(125, (vw / 2 - 10 - S / 2) / Math.cos(rad(25))) : 135; // smaller = closer to the nav
   const WW = Math.min(vw - 16, 960);
   const HH = Math.ceil(MAIN / 2 + R + S / 2 + 24);
   const cx = WW / 2;
   const cy = MAIN / 2;
-  const step2 = (A1 - A0) / (ITEMS.length - 1);
+  const step2 = (A1 - A0) / (FAN.length - 1);
   // Invisible hover zone behind the whole fan, so the empty gaps between droplets count as
   // "still on the menu" and don't close it while the cursor travels across them.
   const zoneHalf = Math.min(cx, R * Math.abs(Math.cos(rad(A0))) + S / 2 + 14);
@@ -568,7 +567,7 @@ export default function Nav() {
           y: -dy,
           scale: 0.25,
           opacity: 0.6,
-          transition: { type: "spring" as const, stiffness: 320, damping: 28, delay: (ITEMS.length - i) * 0.02 },
+          transition: { type: "spring" as const, stiffness: 320, damping: 28, delay: (FAN.length - i) * 0.02 },
         },
     transition: reduce ? { duration: 0 } : { ...fly, delay: 0.03 + i * 0.045 },
   });
@@ -865,7 +864,7 @@ export default function Nav() {
                   onPointerEnter={mouseOnly(hoverIn)}
                   onPointerLeave={mouseOnly(hoverOut)}
                 />
-                {ITEMS.map((item, i) => {
+                {FAN.map((item, i) => {
                   const a = rad(A0 + i * step2);
                   const dx = R * Math.cos(a);
                   const dy = -R * Math.sin(a); // positive = down
@@ -896,55 +895,6 @@ export default function Nav() {
                   );
                 })}
 
-                {/* Search and Resume: an inner pair, tucked inside the fan */}
-                {[
-                  { key: "search", angle: 250 },
-                  ...(SITE.resumeUrl ? [{ key: "resume", angle: 290 }] : []),
-                ].map((b, j) => {
-                  const a = rad(b.angle);
-                  const dx = Ri * Math.cos(a);
-                  const dy = -Ri * Math.sin(a);
-                  const shared = {
-                    style: { left: cx + dx - SIDE / 2, top: cy + dy - SIDE / 2, width: SIDE, height: SIDE },
-                    onPointerEnter: mouseOnly(hoverIn),
-                    onPointerLeave: mouseOnly(hoverOut),
-                    whileHover: reduce ? undefined : { scale: 1.15 },
-                    whileTap: reduce ? undefined : { scale: 0.92 },
-                    ...flight(dx, dy, ITEMS.length + j),
-                  };
-                  return b.key === "search" ? (
-                    <motion.button
-                      key="search"
-                      type="button"
-                      onClick={onSearch}
-                      aria-label="Open command palette"
-                      className="pointer-events-auto absolute grid touch-manipulation place-items-center rounded-full bg-ink text-paper transition-colors duration-150 hover:bg-signal hover:text-ink"
-                      {...shared}
-                    >
-                      <motion.span {...label(ITEMS.length)}>
-                        <Search className="h-[18px] w-[18px]" aria-hidden="true" />
-                      </motion.span>
-                    </motion.button>
-                  ) : (
-                    <motion.a
-                      key="resume"
-                      href={SITE.resumeUrl}
-                      download
-                      onClick={onResume}
-                      aria-label="Download resume"
-                      className="pointer-events-auto absolute grid touch-manipulation place-items-center rounded-full bg-signal text-ink"
-                      {...shared}
-                    >
-                      <motion.span {...label(ITEMS.length + 1)}>
-                        {saved ? (
-                          <Check className="h-[18px] w-[18px]" aria-hidden="true" />
-                        ) : (
-                          <Download className="h-[18px] w-[18px]" aria-hidden="true" />
-                        )}
-                      </motion.span>
-                    </motion.a>
-                  );
-                })}
               </div>
             )}
           </AnimatePresence>
