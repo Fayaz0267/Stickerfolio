@@ -3,11 +3,10 @@
   ------------------------------------------------------
   Everything is made live in the browser with the Web Audio API.
 
-  Music    A calm, looping lo-fi groove in C major: soft pad chords, a bubbly pluck arpeggio with an
-           echo, a warm bass, and a gentle beat (kick, rim, hats) with a lazy swing. Now and then a
-           little bell sparkles on top. It never repeats exactly, because the plucks and bells have a
-           touch of randomness.
-  Sounds   playHover()   a soft musical blip (the pitch is picked from the same scale as the music)
+  Music    A calm, slow ambient bed in C major, with no drums and no beat. Warm chords swell in and
+           out underneath a soft low drone, and every few seconds a gentle bell drifts over the top
+           and fades into a dark, spacious echo. Very quiet and easy to work or read next to.
+  Sounds   playHover()   a very soft blip (the pitch comes from the same scale as the music)
            playClick()   a rounded "pop", like popping a sticker
            playChime()   a short rising chime, for turning sound on
            playWhoosh()  an airy sweep, handy for page transitions
@@ -20,11 +19,10 @@
 
 /* ---------- Things you can change ---------- */
 
-const BPM = 78; // slower = calmer
-const MUSIC_LEVEL = 0.4; // overall music volume, 0 to 1
-const SFX_LEVEL = 0.7; // overall volume of hover, click and chime sounds, 0 to 1
-const BEAT = true; // false = no drums, just the pad, bass and plucks
-const SWING = 0.14; // how lazy the off-beats feel, 0 = straight
+const BPM = 60; // slower = calmer
+const MUSIC_LEVEL = 0.3; // overall music volume, 0 to 1
+const SFX_LEVEL = 0.5; // overall volume of hover, click and chime sounds, 0 to 1
+const BELL_CHANCE = 0.22; // how often a bell plays (chance per second). 0 = chords only
 
 /* ---------- Music data ---------- */
 
@@ -33,7 +31,8 @@ const AHEAD = 0.2; // how far ahead the scheduler plans, in seconds
 const BARS = 8; // the loop length, in bars
 const PER_BAR = 8; // eighth-note steps in one bar
 
-// One chord per bar: Cmaj7, Am7, Fmaj7, G6. "notes" are MIDI numbers; "root" is the bass note.
+// Each chord lasts two bars. "notes" are MIDI numbers; "root" is the low drone note.
+// Cmaj7, Am7, Fmaj7, G6: soft and open, nothing tense.
 const CHORDS = [
   { root: 48, notes: [60, 64, 67, 71] },
   { root: 45, notes: [57, 60, 64, 67] },
@@ -41,12 +40,7 @@ const CHORDS = [
   { root: 43, notes: [55, 59, 62, 64] },
 ];
 
-// Which chord note the pluck plays on each of the 8 steps of a bar (null = rest).
-const PAT_A: (number | null)[] = [0, null, 2, null, 3, 2, null, 1];
-const PAT_B: (number | null)[] = [1, null, 3, 2, null, 0, 2, null];
-
-const SPARKLE = [72, 74, 76, 79, 81, 84, 88]; // C major pentatonic, for the little bells
-const HOVER_NOTES = [72, 74, 76, 79, 81, 84];
+const HOVER_NOTES = [72, 74, 76, 79, 81, 84]; // C major pentatonic
 
 const midiHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 
@@ -94,14 +88,14 @@ function getEngine(): Engine | null {
 
   // A soft, dark echo (a dotted eighth note long) that makes the plucks feel spacious.
   const echoIn = ctx.createGain();
-  echoIn.gain.value = 0.45;
+  echoIn.gain.value = 0.55;
   const delay = ctx.createDelay(2);
   delay.delayTime.value = STEP * 1.5;
   const damp = ctx.createBiquadFilter();
   damp.type = "lowpass";
-  damp.frequency.value = 1700;
+  damp.frequency.value = 1400;
   const feedback = ctx.createGain();
-  feedback.gain.value = 0.38;
+  feedback.gain.value = 0.45;
   echoIn.connect(delay);
   delay.connect(damp);
   damp.connect(feedback);
@@ -209,104 +203,56 @@ function burst(e: Engine, dest: AudioNode, o: BurstOpts) {
 function scheduleStep(e: Engine, s: number, t0: number) {
   const bar = Math.floor(s / PER_BAR);
   const i = s % PER_BAR;
-  const chord = CHORDS[bar % CHORDS.length];
-  // Lazy swing: the off-beat eighths land a touch late.
-  const t = t0 + (i % 2 ? STEP * SWING : 0);
+  const chord = CHORDS[Math.floor(bar / 2) % CHORDS.length];
 
-  // Pad: the whole chord, swelling in slowly at the start of each bar.
-  if (i === 0) {
+  // Pad and drone: a new chord swells in every two bars and overlaps the last one, so the
+  // changes are smooth and you never hear a join.
+  if (i === 0 && bar % 2 === 0) {
+    const len = STEP * PER_BAR * 2;
     for (const n of chord.notes) {
+      tone(e, e.music, {
+        type: "sine",
+        freq: midiHz(n),
+        t: t0,
+        attack: 2.5,
+        dur: len - 1,
+        gain: 0.03,
+        cutoff: 900,
+        detune: (Math.random() - 0.5) * 8,
+      });
       tone(e, e.music, {
         type: "triangle",
         freq: midiHz(n),
         t: t0,
-        attack: 0.9,
-        dur: STEP * PER_BAR,
-        gain: 0.028,
-        cutoff: 1100,
-        detune: (Math.random() - 0.5) * 10,
+        attack: 3,
+        dur: len - 1.5,
+        gain: 0.01,
+        cutoff: 700,
+        detune: (Math.random() - 0.5) * 12,
       });
     }
-  }
-
-  // Bass: soft and round, an octave up from the root so small speakers can play it.
-  if (i === 0 || i === 3) {
     tone(e, e.music, {
       type: "sine",
       freq: midiHz(chord.root),
-      t,
-      attack: 0.01,
-      dur: 0.45,
-      gain: 0.2,
-      cutoff: 400,
+      t: t0,
+      attack: 3,
+      dur: len - 1.5,
+      gain: 0.09,
+      cutoff: 300,
     });
   }
 
-  if (BEAT) {
-    // Kick on the 1 and the "and" of 2.
-    if (i === 0 || i === 3) {
-      tone(e, e.music, {
-        type: "sine",
-        freq: 140,
-        glideTo: 48,
-        glideTime: 0.12,
-        t,
-        attack: 0.004,
-        dur: 0.3,
-        gain: 0.38,
-      });
-    }
-    // Soft rim on 2 and 4.
-    if (i === 2 || i === 6) {
-      burst(e, e.music, { type: "bandpass", freq: 1800, q: 1.2, t, dur: 0.11, gain: 0.09 });
-      tone(e, e.music, {
-        type: "triangle",
-        freq: 220,
-        glideTo: 150,
-        t,
-        attack: 0.002,
-        dur: 0.08,
-        gain: 0.06,
-      });
-    }
-    // Quiet hats on every eighth, a little louder on the beat.
-    burst(e, e.music, {
-      type: "highpass",
-      freq: 7500,
-      t,
-      dur: 0.035,
-      gain: i % 2 ? 0.03 : 0.045,
-    });
-  }
-
-  // Pluck arpeggio, with a few random rests and the odd jump up an octave so it stays alive.
-  const pattern = bar < 4 ? PAT_A : PAT_B;
-  const idx = pattern[i];
-  if (idx !== null && Math.random() > 0.1) {
-    const note = chord.notes[idx] + (Math.random() < 0.2 ? 12 : 0);
-    const vel = 0.75 + Math.random() * 0.25;
-    const f = midiHz(note);
-    tone(e, e.pluck, {
-      type: "triangle",
-      freq: f,
-      t,
-      attack: 0.004,
-      dur: 0.55,
-      gain: 0.13 * vel,
-      cutoff: 2600,
-    });
-    tone(e, e.pluck, { type: "sine", freq: f * 2, t, attack: 0.003, dur: 0.3, gain: 0.04 * vel });
-  }
-
-  // An occasional bell from the pentatonic scale.
-  if (Math.random() < 0.07) {
+  // A soft bell every now and then, from the current chord, drifting into the echo.
+  if (i % 2 === 0 && Math.random() < BELL_CHANCE * (STEP * 2)) {
+    const note = chord.notes[Math.floor(Math.random() * chord.notes.length)] + (Math.random() < 0.35 ? 12 : 0);
     tone(e, e.pluck, {
       type: "sine",
-      freq: midiHz(SPARKLE[Math.floor(Math.random() * SPARKLE.length)]),
-      t,
-      attack: 0.004,
-      dur: 1.3,
-      gain: 0.045,
+      freq: midiHz(note),
+      t: t0,
+      attack: 0.03,
+      dur: 2.2,
+      gain: 0.055 + Math.random() * 0.02,
+      cutoff: 2000,
     });
   }
 }
@@ -405,8 +351,8 @@ export function playHover() {
   if (n === lastHover) n = (n + 1) % HOVER_NOTES.length; // never the same note twice in a row
   lastHover = n;
   const f = midiHz(HOVER_NOTES[n]);
-  tone(e, e.sfx, { type: "sine", freq: f, glideTo: f * 1.04, t, attack: 0.004, dur: 0.09, gain: 0.13 });
-  tone(e, e.sfx, { type: "triangle", freq: f * 2, t, attack: 0.003, dur: 0.06, gain: 0.03 });
+  tone(e, e.sfx, { type: "sine", freq: f, glideTo: f * 1.04, t, attack: 0.004, dur: 0.09, gain: 0.08 });
+  tone(e, e.sfx, { type: "triangle", freq: f * 2, t, attack: 0.003, dur: 0.06, gain: 0.015 });
 }
 
 /** A rounded pop, like popping a sticker. */
@@ -414,8 +360,8 @@ export function playClick() {
   const e = ready();
   if (!e) return;
   const t = e.ctx.currentTime;
-  tone(e, e.sfx, { type: "sine", freq: 360, glideTo: 900, t, attack: 0.002, dur: 0.09, gain: 0.3 });
-  burst(e, e.sfx, { type: "bandpass", freq: 2400, q: 0.8, t, dur: 0.025, gain: 0.07 });
+  tone(e, e.sfx, { type: "sine", freq: 360, glideTo: 900, t, attack: 0.002, dur: 0.09, gain: 0.2 });
+  burst(e, e.sfx, { type: "bandpass", freq: 2400, q: 0.8, t, dur: 0.025, gain: 0.04 });
 }
 
 /** A short rising chime. */
@@ -430,7 +376,7 @@ export function playChime() {
       t: t + k * 0.075,
       attack: 0.004,
       dur: 0.5,
-      gain: 0.14,
+      gain: 0.1,
       cutoff: 3000,
     });
   });
