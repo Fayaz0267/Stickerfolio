@@ -93,7 +93,7 @@ const MAIN = 56; // the brand drop's diameter
 const SIDE = 42; // Search / Resume droplets in the fan
 const LOCK_MS = 1500; // after a pick, the highlight stays on the target while the page scrolls
 const PEEK_MS = 3000; // how long the full bar stays after you scroll up
-const CLOSE_MS = 320; // the fan waits this long after the cursor leaves before closing
+const CLOSE_MS = 450; // the fan waits this long after the cursor leaves the whole menu before closing
 
 const fly = { type: "spring", stiffness: 210, damping: 16 } as const; // wobbly, for blobs
 const spring = { type: "spring", stiffness: 420, damping: 34 } as const;
@@ -476,6 +476,10 @@ export default function Nav() {
   const cx = WW / 2;
   const cy = MAIN / 2;
   const step2 = (A1 - A0) / (ITEMS.length - 1);
+  // Invisible hover zone behind the whole fan, so the empty gaps between droplets count as
+  // "still on the menu" and don't close it while the cursor travels across them.
+  const zoneHalf = Math.min(cx, R * Math.abs(Math.cos(rad(A0))) + S / 2 + 14);
+  const zoneTop = MAIN - 12;
 
   /* ----- Handlers ----- */
 
@@ -852,6 +856,15 @@ export default function Nav() {
           <AnimatePresence>
             {open && (
               <div key="fan" id="header-fan" role="group" aria-label="Menu" className="absolute inset-0">
+                {/* Hover-safe zone: transparent, covers the gaps between droplets and the space
+                    between the bar and the fan. Leaving it (not a single droplet) closes the fan. */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-auto absolute"
+                  style={{ left: cx - zoneHalf, top: zoneTop, width: zoneHalf * 2, height: HH - zoneTop }}
+                  onPointerEnter={mouseOnly(hoverIn)}
+                  onPointerLeave={mouseOnly(hoverOut)}
+                />
                 {ITEMS.map((item, i) => {
                   const a = rad(A0 + i * step2);
                   const dx = R * Math.cos(a);
