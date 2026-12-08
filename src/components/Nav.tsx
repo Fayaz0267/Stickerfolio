@@ -15,6 +15,7 @@ import {
   useVelocity,
 } from "motion/react";
 import {
+  ArrowUp,
   Briefcase,
   Check,
   Clock as ClockIcon,
@@ -65,6 +66,17 @@ import { scrollToId } from "../lib/scrollTo";
   How the goo works: the filter blurs the shapes, sharpens the alpha so the blur turns into smooth
   bridges, then draws the ORIGINAL crisp graphic on top (feComposite "atop"), so text and icons stay
   sharp and only the gaps between blobs turn liquid. Tune with GOO_BLUR and GAP.
+
+  New in this version
+  - Drips: hover a blob on the bar and a drop of orange forms under it, stretches away from it and
+    falls. Because it is inside the goo filter, it pinches off like real liquid.
+  - Squish: pressing a blob squashes it flat for a moment, like a water balloon.
+  - Flash: when the section changes, the name blob lights up orange for a moment so you notice it.
+  - The back-to-top droplet: once you have scrolled down and the bar has melted, a small droplet buds
+    off the left of the drop. Click it to go back to the top.
+  - Lighter on the GPU: the three orbiting bubbles only run while the bar is melted, so the goo filter
+    is not redrawn every frame at the top of the page. (The goo filter has to repaint whenever
+    anything inside it moves, so keep endless animations out of it.)
 */
 
 /* ---------- Content you can edit ---------- */
@@ -94,6 +106,7 @@ const MAIN = 56; // the brand drop's diameter
 const LOCK_MS = 1500; // after a pick, the highlight stays on the target while the page scrolls
 const PEEK_MS = 3000; // how long the full bar stays after you scroll up
 const CLOSE_MS = 450; // the fan waits this long after the cursor leaves the whole menu before closing
+const FLASH_MS = 700; // how long the name blob stays lit after the section changes
 
 const fly = { type: "spring", stiffness: 210, damping: 16 } as const; // wobbly, for blobs
 const spring = { type: "spring", stiffness: 420, damping: 34 } as const;
@@ -218,13 +231,14 @@ type BlobProps = {
   display?: string; // responsive display classes, e.g. "hidden sm:flex"
   tone?: "ink" | "signal"; // resting colour
   lit?: boolean; // forced orange, e.g. the current section
+  drip?: boolean; // hover makes a drop form underneath and fall (the bar's blobs, not the name blob)
   onHoverChange?: (hovering: boolean) => void;
   className?: string;
   children: ReactNode | ((hovering: boolean) => ReactNode);
 };
 
 // One gooey bar button. On hover (mouse only) it swells, turns orange and leans toward the cursor,
-// which stretches it into its neighbours through the goo filter.
+// which stretches it into its neighbours through the goo filter. A drop can form under it and fall.
 function Blob({
   open,
   reduce,
@@ -232,6 +246,7 @@ function Blob({
   display = "flex",
   tone = "ink",
   lit = false,
+  drip = true,
   onHoverChange,
   className = "",
   children,
@@ -253,6 +268,7 @@ function Blob({
       } ${className}`}
       initial={false}
       animate={{ width: open ? "auto" : 0, marginLeft: open ? GAP : 0, scale: hover && !reduce ? 1.12 : 1 }}
+      whileTap={reduce || !open ? undefined : { scaleX: 1.1, scaleY: 0.86 }}
       transition={reduce ? { duration: 0 } : { ...fly, delay: open ? delay : 0 }}
       inert={!open}
       onPointerEnter={(e) => {
@@ -274,6 +290,18 @@ function Blob({
       }}
     >
       {typeof children === "function" ? children(hover) : children}
+
+      {/* The drip: a drop forms under the blob, stretches away from it and falls. It only runs while
+          the cursor is on the blob, so nothing animates forever. */}
+      {drip && hover && !reduce && open && (
+        <motion.span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-full -ml-1.5 -mt-2 h-3 w-3 rounded-full bg-signal"
+          initial={{ y: 0, scale: 0.3, opacity: 1 }}
+          animate={{ y: [0, 4, 20], scale: [0.3, 1, 0.35], opacity: [1, 1, 0] }}
+          transition={{ duration: 1.15, repeat: Infinity, ease: "easeIn", times: [0, 0.4, 1] }}
+        />
+      )}
     </motion.div>
   );
 }
@@ -449,6 +477,20 @@ export default function Nav() {
   }
   const stepDir = stepState.dir;
 
+  // The name blob lights up for a moment each time the section changes (state updated while
+  // rendering, like the step above, and cleared by a timer).
+  const [flashFor, setFlashFor] = useState(currentId);
+  const [flash, setFlash] = useState(false);
+  if (flashFor !== currentId) {
+    setFlashFor(currentId);
+    setFlash(true);
+  }
+  useEffect(() => {
+    if (!flash) return;
+    const t = window.setTimeout(() => setFlash(false), FLASH_MS);
+    return () => window.clearTimeout(t);
+  }, [flash]);
+
   // The drop wobbles each time the section changes.
   const firstSection = useRef(true);
   useEffect(() => {
@@ -549,6 +591,8 @@ export default function Nav() {
   const d = (i: number) => (settled ? 0 : (fresh ? 0.45 : 0.9) + i * 0.08);
   const showFull = ready && !compact;
   const showCompact = ready && compact;
+  // The back-to-top droplet: only on the home page, once you have scrolled and the bar has melted.
+  const showUp = ready && compact && scrolled && !open && pathname === "/" && !away;
 
   const bar =
     "inline-flex h-11 touch-manipulation items-center px-4 font-mono text-xs uppercase tracking-widest";
@@ -628,13 +672,14 @@ export default function Nav() {
                 className="absolute left-1/2 top-1/2 -ml-4 -mt-4 h-8 w-8 rounded-full bg-ink"
                 style={{ y: reduce ? 0 : dragY }}
               />
-              {/* orbiting bubbles */}
-              {!reduce && (
+              {/* orbiting bubbles: only while the bar is melted, so the goo filter is not redrawn
+                  every frame at the top of the page */}
+              {!reduce && compact && ready && (
                 <motion.span
                   aria-hidden="true"
                   className="absolute left-1/2 top-1/2 block h-0 w-0"
-                  initial={false}
-                  animate={{ scale: open || !ready ? 0 : 1 }}
+                  initial={{ scale: 0 }}
+                  animate={{ scale: open ? 0 : 1 }}
                   transition={fly}
                 >
                   {BUBBLES.map((b, i) => (
@@ -655,6 +700,28 @@ export default function Nav() {
                   ))}
                 </motion.span>
               )}
+
+              {/* The back-to-top droplet: buds off the left of the drop once you have scrolled */}
+              <AnimatePresence>
+                {showUp && (
+                  <motion.button
+                    key="up"
+                    type="button"
+                    onClick={(e) => pick(e, "top")}
+                    aria-label="Back to top"
+                    initial={reduce ? false : { x: 30, scale: 0 }}
+                    animate={{ x: 0, scale: 1 }}
+                    exit={reduce ? { opacity: 0 } : { x: 30, scale: 0 }}
+                    transition={reduce ? { duration: 0 } : fly}
+                    whileHover={reduce ? undefined : { scale: 1.12 }}
+                    whileTap={reduce ? undefined : { scale: 0.88 }}
+                    className="pointer-events-auto absolute right-full top-1/2 -mr-1.5 -mt-4 grid h-8 w-8 touch-manipulation place-items-center rounded-full bg-ink text-paper transition-colors duration-150 hover:bg-signal hover:text-ink"
+                  >
+                    <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                  </motion.button>
+                )}
+              </AnimatePresence>
+
               <motion.button
                 type="button"
                 // Full bar: the drop takes you home. Melted bar: it opens the fan.
@@ -815,11 +882,13 @@ export default function Nav() {
             )}
 
             {/* The melted bar's name blob: the current section, rolling, with a step counter.
-                Hover it (or tap it) to open the fan. */}
+                Hover it (or tap it) to open the fan. It lights up for a moment when the section changes. */}
             <Blob
               open={showCompact}
               reduce={reduce}
               delay={d(0)}
+              lit={flash && !reduce}
+              drip={false}
               onHoverChange={(h) => (h ? hoverIn() : hoverOut())}
             >
               <button
@@ -903,7 +972,6 @@ export default function Nav() {
                     </motion.a>
                   );
                 })}
-
               </div>
             )}
           </AnimatePresence>
