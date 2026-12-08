@@ -1,7 +1,8 @@
-import { Suspense, lazy, useEffect, useMemo, useRef } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   motion,
+  useMotionTemplate,
   useMotionValueEvent,
   useReducedMotion,
   useScroll,
@@ -34,9 +35,6 @@ const Lightfall = lazy(() => import("./Lightfall"));
     A project with no case study opens its live demo, or its GitHub, in a new tab instead.
   - Browsers without WebGL2 get a normal, unpinned row of covers that link the same way.
   - The old list + laptop version is saved as WorkSectionList.tsx.bak.
-  - Heights use lvh (the tallest the screen gets), so the panel never resizes while the phone's
-    browser toolbar shows or hides. A resize would rebuild the carousel's canvas and make the
-    scroll catch.
 */
 
 // How much page scroll it takes to move from one project to the next, in screen heights.
@@ -107,7 +105,7 @@ export default function WorkSection() {
 
   const projects = LIGHT_PROJECTS;
   const total = projects.length;
-  const glOk = useMemo(() => canRunCarousel(), []);
+  const glOk = useMemo(canRunCarousel, []);
   const wideScreen = useMedia("(min-width: 768px)");
 
   const sectionRef = useRef<HTMLElement>(null);
@@ -136,9 +134,20 @@ export default function WorkSection() {
     target: sectionRef,
     offset: ["start 0.95", "start 0.05"],
   });
+  // This used to animate padding and border-radius, which changed the panel's size on every frame, so
+  // the carousel and the falling light had to resize and redraw their 3D scenes while you scrolled in
+  // (that was the stutter). Now the panel is always full size and only a clip-path changes: nothing
+  // is laid out again and the scenes are never resized.
   const gapX = useTransform(enter, [0, 1], [20, 0]);
   const gapY = useTransform(enter, [0, 1], [48, 0]);
   const corner = useTransform(enter, [0, 1], [48, 0]);
+  const clip = useMotionTemplate`inset(${gapY}px ${gapX}px round ${corner}px)`;
+
+  // The falling light only starts once the panel has opened up, so it never competes with that move.
+  const [lightOn, setLightOn] = useState(false);
+  useMotionValueEvent(enter, "change", (v) => {
+    if (v > 0.9) setLightOn(true);
+  });
 
   // One card per project for the carousel.
   const carouselItems = useMemo(
@@ -189,23 +198,16 @@ export default function WorkSection() {
     <motion.section
       ref={sectionRef}
       id="work"
-      className="relative bg-orange-600"
-      style={{ height: `calc(100lvh + ${(total - 1) * SCREENS_PER_STEP * 100}lvh)` }}
+      className="relative"
+      style={{ height: `calc(100svh + ${(total - 1) * SCREENS_PER_STEP * 100}svh)` }}
     >
-      <motion.div
-        className="sticky top-0 h-[100lvh]"
-        style={
-          reduce
-            ? undefined
-            : { paddingLeft: gapX, paddingRight: gapX, paddingTop: gapY, paddingBottom: gapY }
-        }
-      >
+      <div className="sticky top-0 h-svh">
         <motion.div
           className="relative flex h-full flex-col overflow-hidden bg-ink text-paper"
-          style={reduce ? undefined : { borderRadius: corner }}
+          style={reduce ? undefined : { clipPath: clip, willChange: "clip-path" }}
         >
           {/* Falling light behind everything. Soft and low, so it never competes with the covers. */}
-          {!reduce && wideScreen && (
+          {!reduce && wideScreen && lightOn && (
             <div aria-hidden="true" className="pointer-events-none absolute inset-0">
               <Suspense fallback={null}>
                 <Lightfall
@@ -244,12 +246,11 @@ export default function WorkSection() {
                 intro="rise"
                 fit="natural"
                 cardHeight={0.62}
-                maxCardWidth={wideScreen ? 0.7 : 0.82}
-                bend={wideScreen ? 0.14 : 0.06}
-                dispersion={wideScreen ? 0.15 : 0.08}
+                bend={0.14}
+                dispersion={0.15}
                 gap={16}
                 radius={20}
-                squeeze={wideScreen ? 0.2 : 0.12}
+                squeeze={0.2}
                 focusOnClick={false}
                 captureWheel={false}
                 controlRef={control}
@@ -258,11 +259,11 @@ export default function WorkSection() {
             </Suspense>
           </div>
 
-          <p className="relative px-6 pb-16 pt-1 text-center font-mono text-[11px] uppercase tracking-widest opacity-60 md:pb-4">
+          <p className="relative px-6 pb-4 pt-1 text-center font-mono text-[11px] uppercase tracking-widest opacity-60">
             Keep scrolling to move through the projects. Click a card to open its case study.
           </p>
         </motion.div>
-      </motion.div>
+      </div>
     </motion.section>
   );
 }
