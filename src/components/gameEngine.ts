@@ -1848,8 +1848,8 @@ export function createGame(
       }
     },
     bomb: doBomb,
-    setSound(on) {
-      sfx.set(on);
+    setSound(off) {
+      sfx.set(!off);
     },
     setReduce(off) {
       reduce = !off;
