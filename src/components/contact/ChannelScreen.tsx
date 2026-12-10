@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
+import { CalendarDays, Code2, FileText, Mail, Phone, Users } from "lucide-react";
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import { useGithubStats } from "../../lib/github";
 import Roll from "../Roll";
@@ -16,6 +18,28 @@ const EYEBROW: Record<string, string> = {
   phone: "Prefer to talk?",
   call: "Pick a time",
 };
+
+const ICON: Record<string, LucideIcon> = {
+  email: Mail,
+  linkedin: Users,
+  github: Code2,
+  resume: FileText,
+  phone: Phone,
+  call: CalendarDays,
+};
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+// One orchestrated reveal each time a channel is tuned in: the head lands first,
+// then the actions. Nothing else on the screen moves on its own.
+const rise = (reduce: boolean, step: number) =>
+  reduce
+    ? {}
+    : {
+        initial: { opacity: 0, y: 14 },
+        animate: { opacity: 1, y: 0 },
+        transition: { duration: 0.35, delay: 0.05 + step * 0.1, ease: "easeOut" as const },
+      };
 
 // Random values live outside the component so rendering stays pure.
 // Each burst is a fresh component (see the `key` below), so these are made once per burst.
@@ -54,7 +78,7 @@ function Burst({ id }: { id: number }) {
   );
 }
 
-function CopyButton({ text, reduce }: { text: string; reduce: boolean }) {
+function CopyButton({ text, label, reduce }: { text: string; label: string; reduce: boolean }) {
   const [copied, setCopied] = useState(false);
   const [burst, setBurst] = useState(0);
   const timer = useRef<number | undefined>(undefined);
@@ -76,8 +100,11 @@ function CopyButton({ text, reduce }: { text: string; reduce: boolean }) {
   return (
     <span className="relative inline-flex">
       <button type="button" onClick={onClick} className={ghostClass}>
-        {copied ? "Copied!" : "Copy"}
+        {copied ? "Copied!" : `Copy ${label}`}
       </button>
+      <span role="status" className="sr-only">
+        {copied ? `${label} copied to clipboard` : ""}
+      </span>
       {/* key: every click mounts a fresh burst with new random chips */}
       {burst > 0 && !reduce && <Burst key={burst} id={burst} />}
     </span>
@@ -158,6 +185,19 @@ function Doc({ reduce }: { reduce: boolean }) {
   );
 }
 
+function IconTile({ id }: { id: string }) {
+  const Icon = ICON[id];
+  if (!Icon) return null;
+  return (
+    <span
+      aria-hidden="true"
+      className="grid h-14 w-14 shrink-0 place-items-center rounded-xl border-2 border-paper bg-signal text-ink shadow-[4px_4px_0_0_var(--color-paper)]"
+    >
+      <Icon className="h-7 w-7" strokeWidth={2.25} />
+    </span>
+  );
+}
+
 function GithubBody({
   channel,
   head,
@@ -171,48 +211,67 @@ function GithubBody({
   return (
     <div className="flex flex-1 flex-col justify-between gap-5">
       {head}
-      {stats ? (
-        <div className="grid grid-cols-2 gap-3">
-          <Tile label="Repos" n={stats.repos} reduce={reduce} />
-          <Tile label="Followers" n={stats.followers} reduce={reduce} />
-        </div>
-      ) : (
-        <p className="text-sm text-paper/70">Code for most of the projects on this site.</p>
-      )}
-      <div>
+      <motion.div {...rise(reduce, 1)}>
+        {stats ? (
+          <div className="grid grid-cols-2 gap-3">
+            <Tile label="Repos" n={stats.repos} reduce={reduce} />
+            <Tile label="Followers" n={stats.followers} reduce={reduce} />
+          </div>
+        ) : (
+          <p className="text-sm text-paper/70">Code for most of the projects on this site.</p>
+        )}
+      </motion.div>
+      <motion.div {...rise(reduce, 2)}>
         <Cta channel={channel} />
-      </div>
+      </motion.div>
     </div>
   );
 }
 
-export default function ChannelScreen({ channel, reduce }: { channel: Channel; reduce: boolean }) {
+type Props = {
+  channel: Channel;
+  reduce: boolean;
+  /** Optional: zero-based position on the dial, shown as the channel number. */
+  index?: number;
+};
+
+export default function ChannelScreen({ channel, reduce, index }: Props) {
   const eyebrow = EYEBROW[channel.id];
+  const isResume = channel.id === "resume";
+
   const head = (
-    <div className="min-w-0">
-      {eyebrow && (
-        <p className="font-mono text-xs uppercase tracking-widest text-paper/60">{eyebrow}</p>
-      )}
-      <p className="mt-2 break-all font-display text-2xl font-extrabold leading-tight md:text-4xl">
-        {channel.value}
-      </p>
-    </div>
+    <motion.div className="flex min-w-0 items-center gap-4" {...rise(reduce, 0)}>
+      {!isResume && <IconTile id={channel.id} />}
+      <div className="min-w-0">
+        <p className="flex flex-wrap items-center gap-2 font-mono text-xs uppercase tracking-widest text-paper/60">
+          {index !== undefined && (
+            <span className="rounded border border-paper/40 px-1.5 py-0.5 text-paper">
+              CH {pad(index + 1)}
+            </span>
+          )}
+          {eyebrow}
+        </p>
+        <p className="mt-2 break-all font-display text-2xl font-extrabold leading-tight md:text-4xl">
+          {channel.value}
+        </p>
+      </div>
+    </motion.div>
   );
 
   if (channel.id === "github") {
     return <GithubBody channel={channel} head={head} reduce={reduce} />;
   }
 
-  if (channel.id === "resume") {
+  if (isResume) {
     return (
       <div className="flex flex-1 flex-col justify-between gap-5">
         <div className="flex items-center gap-5">
           <Doc reduce={reduce} />
           {head}
         </div>
-        <div>
+        <motion.div {...rise(reduce, 1)}>
           <Cta channel={channel} />
-        </div>
+        </motion.div>
       </div>
     );
   }
@@ -220,10 +279,10 @@ export default function ChannelScreen({ channel, reduce }: { channel: Channel; r
   return (
     <div className="flex flex-1 flex-col justify-between gap-5">
       {head}
-      <div className="flex flex-wrap items-center gap-3">
+      <motion.div className="flex flex-wrap items-center gap-3" {...rise(reduce, 1)}>
         <Cta channel={channel} />
-        {channel.copy && <CopyButton text={channel.copy} reduce={reduce} />}
-      </div>
+        {channel.copy && <CopyButton text={channel.copy} label={channel.label.toLowerCase()} reduce={reduce} />}
+      </motion.div>
     </div>
   );
 }
