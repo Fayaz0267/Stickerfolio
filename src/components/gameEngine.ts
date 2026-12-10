@@ -1844,7 +1844,7 @@ export function createGame(
           if (down) doBomb();
           return true;
         default:
-          return true;
+          return false;
       }
     },
     bomb: doBomb,
