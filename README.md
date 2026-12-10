@@ -105,7 +105,7 @@ Works in current versions of Chrome, Edge, Firefox and Safari. The 3D carousel a
 ## Contact
 
 - GitHub: [@Fayaz0267](https://github.com/Fayaz0267)
-- LinkedIn: [your-profile](www.linkedin.com/in/shaik-mahammad-fayaz-1009bb338)
+- LinkedIn: [SHAIK MAHAMMAD FAYAZ](www.linkedin.com/in/shaik-mahammad-fayaz-1009bb338)
 - Email: shaikfayaz0267@gmail.com
 
 ## License
