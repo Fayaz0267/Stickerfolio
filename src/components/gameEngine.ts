@@ -1851,8 +1851,8 @@ export function createGame(
     setSound(on) {
       sfx.set(on);
     },
-    setReduce(on) {
-      reduce = on;
+    setReduce(off) {
+      reduce = !off;
     },
   };
 }
